@@ -1,0 +1,184 @@
+==============================================================
+THE VAULT — ĐẶC TẢ GIAO DIỆN & CHỨC NĂNG
+(Bộ lệnh để AI thiết kế và xây dựng giao diện app "The Vault")
+==============================================================
+
+CÁCH ĐỌC TÀI LIỆU NÀY
+- Quy ước: "mục" = một danh mục học (Idioms, Proverbs, Phrasal Verbs, ...). "Cụm" = một đơn vị học nằm trong mục (một idiom, một phrasal verb, ...).
+- PHẦN A (YC1 → YC11) là yêu cầu gốc của chủ app. Làm ĐỦ và ĐÚNG từng yêu cầu; không tự ý bỏ, đổi hay đơn giản hóa.
+- PHẦN B là ghi chú triển khai, chỉ để diễn giải cho làm đúng ý ở những chỗ yêu cầu chưa nói chi tiết. Nếu có mâu thuẫn thì PHẦN A thắng.
+- Trước khi báo hoàn thành, đối chiếu lại từng yêu cầu từ YC1 đến YC11.
+
+
+==============================================================
+PHẦN A — YÊU CẦU GỐC
+==============================================================
+
+YC1. TÊN APP
+- The Vault
+
+
+YC2. MÀN HÌNH CHÍNH (KHI BƯỚC VÀO APP)
+- Hiển thị % tiến độ học của TỪNG mục (ví dụ: Idioms, Proverbs, Phrasal Verbs, ...).
+- Hiển thị ước lượng NGÀY HỌC XONG: đến ngày nào thì sẽ học hết toàn bộ số cụm có trong các mục đó. Ước lượng dựa trên các thuật toán được nhúng sẵn trong app: thu thập pattern học của người dùng và số cụm đã được đánh dấu là "đã học".
+- Phần tiến độ này chỉ xuất hiện trong 3 GIÂY rồi tự biến mất.
+- Có thể xem lại phần này ở nút 3 gạch ngang (góc trái, trên cùng).
+- Ngay trên màn hình chính trưng bày TẤT CẢ các mục học. Người dùng muốn học mục nào thì chọn mục đó.
+
+
+YC3. NÚT 3 GẠCH NGANG (MENU) — GÓC TRÁI, TRÊN CÙNG
+Menu chứa:
+- Tiến độ học: xem lại phần % tiến độ và ước lượng ngày học xong (YC2).
+- Đếm ngược: một option RIÊNG; chạm vào option này thì bộ đếm ngược mới hiển thị (YC10).
+- Các mục học: toàn bộ các mục học đang trưng bày ở màn hình chính (YC2) cũng được cất vào menu này.
+
+
+YC4. BÊN TRONG MỖI MỤC HỌC
+- Chứa toàn bộ nội dung của mục đó (ví dụ: mục Idioms chứa các idiom, mục Phrasal Verbs chứa các phrasal verb, ...).
+- Mỗi cụm là một ô. Nhấn vào ô của cụm nào thì mở ra phần GIẢI THÍCH CHI TIẾT của cụm đó.
+
+
+YC5. ĐÁNH DẤU "ĐÃ HỌC"
+- Mỗi cụm có phần tick để chọn cụm đã học.
+- Cụm nào đã học thì ô của cụm đó được bao bọc bởi một VIỀN GRADIENT XANH MỎNG.
+- Số cụm đã tick là dữ liệu đầu vào cho % tiến độ và ước lượng ngày học xong (YC2).
+
+
+YC6. LƯU VỊ TRÍ CUỐI CÙNG / BOOKMARK TỰ ĐỘNG (MỖI MỤC ĐỀU CÓ)
+- App lưu lại vị trí cuối cùng của người dùng tại mục đó, hoặc tự động bookmark (đánh dấu) vị trí đó, khi người dùng thoát ra khỏi mục hoặc thoát app.
+- Khi vào lại mục đó, app HỎI người dùng có muốn đi đến vị trí trước đó không.
+- Nếu chọn CÓ: app dịch chuyển TỨC THỜI tới vị trí cũ đã được bookmark.
+- Tính năng này có ở TỪNG mục (mỗi mục lưu vị trí riêng).
+
+
+YC7. HAI CHẾ ĐỘ SẮP XẾP (CHO TỪNG MỤC)
+- Shuffle random: dùng một bộ mã/thuật toán sao cho mỗi lần random không cho ra thứ tự giống nhau hay lặp lại.
+- Sắp xếp theo thứ tự alphabet.
+
+
+YC8. THEME TOÀN BỘ GIAO DIỆN — DYNAMIC GRADIENT THEO GIỜ TRONG NGÀY
+- Theme của toàn bộ giao diện là dạng dynamic: gradient thay đổi liền mạch dựa vào thời điểm trong ngày.
+- Mỗi thời điểm mang dáng vẻ riêng. Ví dụ: buổi sáng thì theme tươi mới, sáng sủa; buổi chiều thì mang gradient màu hoàng hôn; v.v.
+- Mỗi 1 giờ có một lần giao thoa chuyển gradient. 1 ngày 24 giờ có 24 lần giao thoa.
+- Giữa 2 lần giao thoa phải thật mượt mà, KHÔNG đổi "bụp" sang gradient màu khác. Phải đủ mượt để người dùng không nhận ra được sự thay đổi diễn ra vào lúc nào.
+
+
+YC9. HOẠT ẢNH THAO TÁC CHẠM / NHẤN
+- Mượt mà, fluid.
+- Nhưng KHÔNG quá rườm rà, KHÔNG chậm chạp.
+
+
+YC10. BỘ ĐẾM NGƯỢC CÁC MỐC QUAN TRỌNG
+Các mốc cần đếm ngược (nguyên văn từ chủ app):
+
+LỊCH THI ĐÁNH GIÁ NĂNG LỰC ĐHQG TP.HCM 2027 (DỰ KIẾN)
+
+1. Thí sinh đăng ký dự thi:
+• Đợt 1: 22/1/2027 - 12/2/2027
+• Đợt 2: 12/4/2027 - 22/4/2027
+
+2. Ngày tổ chức thi:
+• Đợt 1: 28/3/2027
+• Đợt 2: 23/5/2027
+
+3. Thông báo kết quả:
+• Đợt 1: 10/4/2027
+• Đợt 2: 5/6/2027
+
+LỊCH THI TỐT NGHIỆP THPT 2027 (DỰ KIẾN)
+
+1. Ngày làm thủ tục dự thi:
+• 10/6/2027
+
+2. Ngày thi chính thức:
+• 11/6/2027 - 12/6/2027
+
+Yêu cầu:
+- Tạo một bộ đếm ngược cho những ngày này, tính dựa trên THỜI GIAN HỆ THỐNG của thiết bị tại thời điểm mở app.
+- TUYỆT ĐỐI không để bộ đếm ngược hoạt động ngầm khi người dùng thoát app.
+- Bộ đếm ngược là một mục option RIÊNG nằm trong nút 3 gạch ngang ở góc trái, trên cùng. Chạm vào option đếm ngược đó thì nó mới hiển thị.
+
+
+YC11. TƯƠNG THÍCH ĐIỆN THOẠI & TABLET
+- App tự điều chỉnh giao diện hiển thị trên điện thoại và tablet một cách mượt mà, không bị lỗi giao diện.
+
+
+==============================================================
+PHẦN B — GHI CHÚ TRIỂN KHAI
+(Diễn giải để làm đúng ý. Chủ app có thể sửa hoặc xóa bất kỳ dòng nào.)
+==============================================================
+
+B1. DỮ LIỆU & LƯU TRỮ (ÁP DỤNG CHO CẢ APP)
+- Tên mục và nội dung từng mục lấy từ dữ liệu có sẵn của app, không hard-code danh sách mục. Tổng cộng hiện khoảng 17.000 cụm và có thể tăng thêm.
+- KHÔNG sửa hay ghi đè dữ liệu nội dung học có sẵn. Trạng thái của người dùng (đã học, thời điểm tick, vị trí bookmark, chế độ đang dùng, thứ tự shuffle) lưu ở một lớp riêng, lưu cục bộ trên thiết bị và còn nguyên sau khi thoát app.
+- Dùng ID có sẵn của từng cụm trong dữ liệu (ví dụ dạng idiom_1201), không dùng số thứ tự trong danh sách, để tick và bookmark không bị lệch khi đổi chế độ hoặc khi dữ liệu được bổ sung.
+- Phần giải thích chi tiết (YC4) hiển thị đầy đủ các trường có sẵn của cụm trong dữ liệu (ví dụ Meaning_VI, Origin), không cắt bớt.
+- Mỗi mục có thể chứa hàng nghìn ô: dùng virtual scrolling (chỉ render phần đang nhìn thấy) để mở mục nhanh, cuộn mượt và nhảy tức thời tới vị trí bookmark.
+- Khi app đã thoát hoặc bị ẩn thì không chạy bất kỳ tiến trình nền hay bộ hẹn giờ nào. Khi quay lại, mọi thứ (theme, đếm ngược, ...) được tính lại từ đồng hồ hệ thống.
+
+
+B2. TIẾN ĐỘ & ƯỚC LƯỢNG NGÀY HỌC XONG (YC2)
+- % tiến độ của một mục = số cụm đã tick ÷ tổng số cụm của mục đó.
+- Mỗi lần tick, ghi lại thời điểm tick (ngày + giờ) làm dữ liệu pattern học; bỏ tick thì xóa bản ghi tương ứng.
+- Gợi ý thuật toán: tốc độ học (cụm/ngày) = trung bình có trọng số theo độ mới (ngày gần đây nặng hơn) trên cửa sổ khoảng 14–30 ngày gần nhất, tính cả những ngày không học. Ngày xong ước lượng = hôm nay + (số cụm còn lại ÷ tốc độ học). Tính cho từng mục và thêm một dòng cho toàn app. AI được chọn thuật toán tốt hơn, miễn là hợp lý và có giải thích ngắn gọn trong comment code.
+- Chưa đủ dữ liệu (chưa tick cụm nào hoặc quá ít ngày học): hiển thị "Chưa đủ dữ liệu để ước lượng". Mục đã đạt 100%: hiển thị "Đã hoàn thành".
+- Sau đúng 3 giây, phần tiến độ ở màn hình chính mờ dần hoặc thu gọn mượt (không giật); danh sách các mục vẫn ở yên.
+- (Giả định) Khi xem lại từ menu, phần tiến độ giữ hiển thị cho đến khi người dùng đóng, không tự tắt sau 3 giây. Nếu muốn tự tắt sau 3 giây như lần đầu thì sửa dòng này.
+
+
+B3. TICK & VIỀN (YC5)
+- Vùng chạm của nút tick tách riêng khỏi vùng mở giải thích, để chạm tick không vô tình mở chi tiết.
+- "Gradient xanh" hiểu là dải xanh dương → xanh ngọc. Viền mỏng (khoảng 1–1,5 px), bo theo góc ô, nhìn rõ trên cả nền sáng lẫn nền tối của theme động (YC8). Sửa tông màu tại đây nếu muốn khác.
+
+
+B4. BOOKMARK (YC6)
+- Vị trí = ID của cụm đang nằm đầu vùng nhìn thấy trong danh sách.
+- Lưu liên tục trong lúc cuộn (debounce khoảng 300–500 ms sau khi ngừng cuộn) và khi app bị ẩn hoặc chuyển nền, không chỉ khi người dùng chủ động thoát, vì hệ điều hành có thể đóng app đột ngột mà không báo trước.
+- Lưu kèm chế độ đang dùng (YC7). Nếu là shuffle thì lưu luôn thứ tự shuffle hiện tại của mục đó để vị trí còn đúng khi quay lại. Thứ tự shuffle chỉ đổi khi người dùng chủ động bấm "Shuffle lại".
+- Khi vào lại mục: nếu đã có vị trí lưu (và vị trí đó không phải đầu danh sách) thì hiện hộp thoại "Bạn có muốn đi đến vị trí trước đó không?" với hai nút "Có" / "Không".
+   + Có: khôi phục chế độ và thứ tự đã lưu, rồi nhảy TỨC THỜI tới cụm đã lưu (không cuộn có animation, không lướt qua hàng nghìn ô).
+   + Không: vào mục từ đầu danh sách; vị trí cũ được thay bằng vị trí mới khi người dùng học tiếp.
+- Mỗi mục có bookmark riêng, không ảnh hưởng nhau.
+
+
+B5. CHẾ ĐỘ SẮP XẾP (YC7)
+- Shuffle: dùng nguồn ngẫu nhiên mạnh của nền tảng (ví dụ crypto.getRandomValues nếu là web, không dùng Math.random) kết hợp thuật toán Fisher–Yates để tạo hoán vị: mỗi cụm xuất hiện đúng 1 lần trong 1 lượt. Mỗi lần shuffle dùng seed mới và phải cho ra thứ tự KHÁC lần trước (lưu thứ tự lần trước hoặc mã băm của nó để so sánh; trùng thì shuffle lại). Điều này đặc biệt cần cho mục có ít cụm.
+- Alphabet: sắp xếp A → Z theo cụm tiếng Anh, không phân biệt hoa/thường, so sánh theo locale (ví dụ localeCompare('en')).
+- Mỗi mục nhớ chế độ riêng. Có nút chuyển chế độ ngay trong mục.
+
+
+B6. THEME ĐỘNG THEO GIỜ (YC8)
+- Dùng 24 bảng màu mốc (mỗi giờ một bảng, từ 0h đến 23h). Màu tại thời điểm hiện tại = nội suy liên tục giữa bảng của giờ hiện tại và bảng của giờ kế tiếp, theo tỉ lệ thời gian đã trôi qua trong giờ đó (từ 0 đến 1). Nhờ vậy gradient trôi từng chút một, không có thời điểm nào bị "nhảy".
+- Nội suy trong không gian màu cảm thụ (OKLab hoặc OKLCH) để màu trung gian không bị xám đục; nếu nền tảng không hỗ trợ thì nội suy RGB.
+- Chỉ cập nhật khi app đang mở và hiển thị: cập nhật định kỳ (ví dụ mỗi 30–60 giây) với từng bước thay đổi nhỏ kèm transition ngắn để mắt không thấy bước nhảy. Lúc mở app hoặc quay lại từ nền: tính ngay màu theo đồng hồ hệ thống, không chạy animation chuyển từ màu cũ.
+- Gợi ý nhịp màu cả ngày (có thể tinh chỉnh): bình minh (5–7h) hồng cam nhạt → vàng dịu; sáng (7–11h) xanh trời tươi, sáng sủa; trưa (11–14h) xanh trong, rực sáng; chiều (14–17h) vàng cam ấm; hoàng hôn (17–19h) cam – đỏ – tím; tối (19–22h) chàm, tím sẫm; đêm khuya (22h–5h) xanh navy đậm gần đen.
+- Chữ, icon, thẻ, viền cũng đổi theo theme bằng nội suy liên tục và luôn dễ đọc (độ tương phản tốt) ở mọi giờ; không có khoảnh khắc nào chữ khó đọc hay đổi màu đột ngột (ví dụ dùng thẻ nền kính mờ để màu chữ ổn định).
+
+
+B7. HOẠT ẢNH (YC9)
+- Thời lượng ngắn (khoảng 150–300 ms), easing mượt (ease-out hoặc spring nhẹ); phản hồi ngay khi chạm, không bắt người dùng chờ animation xong mới thao tác tiếp.
+- Ưu tiên hiệu ứng nhẹ cho GPU (transform, opacity), giữ 60 fps kể cả khi danh sách dài; tôn trọng cài đặt "giảm chuyển động" của thiết bị.
+- Không thêm hiệu ứng rườm rà: nảy nhiều lần, hiệu ứng kéo dài, chuyển màn hình chậm.
+
+
+B8. ĐẾM NGƯỢC (YC10)
+- Mỗi mốc trong lịch ở YC10 là một bộ đếm ngược riêng (tổng 8 mốc: 6 mốc của ĐGNL ĐHQG TP.HCM và 2 mốc của THPT).
+- Lưu các mốc trong một mảng dữ liệu riêng, dễ sửa (lịch là DỰ KIẾN, có thể đổi khi có thông báo chính thức).
+- Quy ước thời điểm: mốc bắt đầu = 00:00:00 của ngày đó; mốc kết thúc = 23:59:59 của ngày cuối; tính theo giờ địa phương của thiết bị (không quy đổi UTC để khỏi lệch ngày).
+- Mốc có khoảng ngày (đăng ký dự thi; thi 11–12/6/2027): trước khi bắt đầu → đếm ngược tới lúc bắt đầu; đang trong khoảng → hiển thị "Đang diễn ra" kèm thời gian còn lại tới hết; sau khi kết thúc → "Đã qua".
+- Mốc một ngày: trước ngày đó → đếm ngược; trong ngày → "Hôm nay"; sau ngày đó → "Đã qua".
+- Hiển thị dạng ngày – giờ – phút – giây; chia thành hai nhóm như lịch gốc; làm nổi bật mốc sắp tới gần nhất.
+- Khi mở màn hình đếm ngược: đọc thời gian hệ thống hiện tại rồi tính; có thể cập nhật mỗi giây trong lúc màn hình này còn mở. Đóng màn hình, ẩn app hoặc thoát app thì dừng hẳn bộ hẹn giờ.
+- Không dùng service worker, background sync, thông báo (kể cả thông báo lên lịch), alarm hay bất kỳ tiến trình nền nào cho bộ đếm ngược.
+
+
+B9. TƯƠNG THÍCH ĐIỆN THOẠI & TABLET (YC11)
+- Bố cục co giãn theo chiều rộng màn hình: điện thoại gọn một cột; tablet tăng số cột của lưới mục/cụm. Chữ không bị cắt, tràn hay chồng nhau khi cụm dài.
+- Hỗ trợ cả dọc và ngang; xoay màn hình không làm mất vị trí cuộn, trạng thái tick hay bookmark.
+- Tôn trọng vùng an toàn (tai thỏ, thanh điều hướng); vùng chạm đủ lớn (tối thiểu khoảng 44 px).
+- Thử nhiều kích thước từ điện thoại nhỏ đến tablet lớn trước khi giao.
+
+
+==============================================================
+HẾT
+==============================================================

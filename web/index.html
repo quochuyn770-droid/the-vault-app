@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#0b122b" id="meta-theme-color">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="The Vault">
+  <title>The Vault</title>
+  <link rel="manifest" href="./manifest.json">
+  <link rel="icon" type="image/svg+xml" href="./icon.svg">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="bg-canvas" aria-hidden="true"></div>
+
+  <div class="app-shell">
+    <!-- Top Bar -->
+    <header class="topbar" role="banner">
+      <button
+        type="button"
+        id="btn-menu"
+        class="icon-btn"
+        aria-label="Mở menu"
+        aria-controls="nav-drawer"
+        aria-expanded="false"
+      >
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+          <line x1="3.5" y1="6.5" x2="20.5" y2="6.5"></line>
+          <line x1="3.5" y1="12" x2="20.5" y2="12"></line>
+          <line x1="3.5" y1="17.5" x2="20.5" y2="17.5"></line>
+        </svg>
+      </button>
+
+      <button
+        type="button"
+        id="btn-back"
+        class="icon-btn is-hidden"
+        aria-label="Về màn hình chính"
+      >
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M15 18l-6-6 6-6"></path>
+        </svg>
+      </button>
+
+      <div class="topbar-title-wrap">
+        <h1 id="topbar-title" class="topbar-title">The Vault</h1>
+        <p id="topbar-subtitle" class="topbar-subtitle"></p>
+      </div>
+
+      <div id="topbar-actions" class="topbar-actions"></div>
+    </header>
+
+    <!-- Main Content Viewport -->
+    <main class="main-viewport" id="main-viewport" role="main">
+      <!-- Home View -->
+      <section id="view-home" class="view view-home is-active" aria-label="Màn hình chính">
+        <div class="home-inner">
+          <div class="home-hero">
+            <p class="home-eyebrow">KHO TỪ VỰNG OFFLINE</p>
+            <h2 class="home-heading">Chọn một mục để bắt đầu</h2>
+          </div>
+          <div id="home-categories" class="category-grid" aria-live="polite"></div>
+        </div>
+      </section>
+
+      <!-- Category View -->
+      <section id="view-category" class="view view-category" aria-label="Danh sách cụm học" hidden>
+        <div class="category-toolbar">
+          <div class="category-meta-stats" id="category-stats">0 / 0 đã học</div>
+          <div class="sort-controls" role="group" aria-label="Chế độ hiển thị và sắp xếp">
+            <button
+              type="button"
+              id="btn-auto-expand"
+              class="auto-expand-btn"
+              aria-pressed="false"
+              title="Tự động mở chi tiết khi lướt tới và thu gọn khi lướt qua 2/3 nội dung (áp dụng cho toàn bộ mục)"
+            >
+              <span class="auto-dot" aria-hidden="true"></span>
+              <span>Tự mở khi lướt</span>
+            </button>
+            <button type="button" id="btn-sort-alpha" class="seg-btn" data-mode="alphabet">A–Z</button>
+            <button type="button" id="btn-sort-shuffle" class="seg-btn" data-mode="shuffle">Shuffle</button>
+            <button type="button" id="btn-reshuffle" class="pill-btn is-hidden" aria-label="Shuffle lại thứ tự mới">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="16 3 21 3 21 8"></polyline>
+                <line x1="4" y1="20" x2="21" y2="3"></line>
+                <polyline points="21 16 21 21 16 21"></polyline>
+                <line x1="15" y1="15" x2="21" y2="21"></line>
+                <line x1="4" y1="4" x2="9" y2="9"></line>
+              </svg>
+              <span>Shuffle lại</span>
+            </button>
+          </div>
+        </div>
+
+        <div id="category-scroller" class="category-scroller" tabindex="0">
+          <div id="virtual-list-mount" class="virtual-list-mount"></div>
+        </div>
+      </section>
+
+      <!-- Countdown View (YC10 + Custom Add/Delete — ticked ONLY when opened) -->
+      <section id="view-countdown" class="view view-countdown" aria-label="Đếm ngược các mốc quan trọng" hidden>
+        <div id="countdown-mount" class="countdown-inner"></div>
+      </section>
+
+      <!-- Custom Study Push Reminders View -->
+      <section id="view-reminders" class="view view-reminders" aria-label="Thông báo nhắc học" hidden>
+        <div id="reminders-mount" class="reminders-inner"></div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Auto-hiding (3s on launch) / Persistent (from Menu) Progress Overlay (YC2, YC3) -->
+  <div id="progress-overlay" class="overlay-layer is-hidden" role="dialog" aria-modal="true" aria-labelledby="progress-overlay-title">
+    <div class="overlay-scrim" id="progress-scrim"></div>
+    <div class="glass-panel progress-card" id="progress-card">
+      <div class="progress-card-head">
+        <div>
+          <p class="eyebrow-tag">TỔNG QUAN TIẾN ĐỘ</p>
+          <h2 id="progress-overlay-title" class="panel-title">Tiến độ học tập</h2>
+        </div>
+        <button type="button" id="btn-close-progress" class="icon-btn icon-btn-sm" aria-label="Đóng bảng tiến độ">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+      <div id="progress-body" class="progress-body"></div>
+      <div id="progress-auto-bar-wrap" class="auto-hide-wrap is-hidden">
+        <span class="auto-hide-hint">Tự ẩn sau 3 giây · Chạm để ẩn ngay</span>
+        <div class="auto-hide-track"><div id="progress-auto-bar" class="auto-hide-fill"></div></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Navigation Drawer (Menu ☰ — YC3) -->
+  <div id="drawer-layer" class="drawer-layer is-hidden" aria-hidden="true">
+    <div class="drawer-scrim" id="drawer-scrim"></div>
+    <nav id="nav-drawer" class="nav-drawer" role="navigation" aria-label="Menu chính">
+      <div class="drawer-header">
+        <div class="drawer-brand">
+          <span class="drawer-logo-mark" aria-hidden="true">V</span>
+          <div>
+            <div class="drawer-app-name">The Vault</div>
+            <div class="drawer-app-sub">Học tiếng Anh offline</div>
+          </div>
+        </div>
+        <button type="button" id="btn-close-drawer" class="icon-btn icon-btn-sm" aria-label="Đóng menu">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+
+      <div class="drawer-scroll">
+        <div class="drawer-group">
+          <button type="button" class="drawer-item" data-nav="home">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3 10.5L12 3l9 7.5"></path>
+              <path d="M5 9.5V20a1 1 0 001 1h12a1 1 0 001-1V9.5"></path>
+            </svg>
+            <span>Trang chủ</span>
+          </button>
+
+          <button type="button" class="drawer-item" data-nav="progress">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M18 20V10"></path>
+              <path d="M12 20V4"></path>
+              <path d="M6 20v-6"></path>
+            </svg>
+            <span>Tiến độ học</span>
+          </button>
+
+          <button type="button" class="drawer-item" data-nav="countdown">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="13" r="8"></circle>
+              <polyline points="12 9 12 13 15 15"></polyline>
+              <line x1="9" y1="2" x2="15" y2="2"></line>
+            </svg>
+            <span>Đếm ngược</span>
+          </button>
+
+          <button type="button" class="drawer-item" data-nav="reminders">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M18 8A6 6 0 006 8c0 7-3 9-3 9h18s-3-2-3-9"></path>
+              <path d="M13.73 21a2 2 0 01-3.46 0"></path>
+            </svg>
+            <span>Thông báo nhắc học</span>
+          </button>
+        </div>
+
+        <div class="drawer-divider"></div>
+        <div class="drawer-section-label">Tùy chọn học tập</div>
+        <div class="drawer-group">
+          <button type="button" class="drawer-item" id="btn-drawer-auto-expand" aria-pressed="false">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="7 13 12 18 17 13"></polyline>
+              <polyline points="7 6 12 11 17 6"></polyline>
+            </svg>
+            <span>Tự mở chi tiết khi lướt</span>
+            <span class="drawer-item-badge" id="drawer-auto-expand-badge">Tắt</span>
+          </button>
+        </div>
+
+        <div class="drawer-divider"></div>
+        <div class="drawer-section-label">Các mục học</div>
+        <div id="drawer-categories" class="drawer-group"></div>
+
+        <div class="drawer-divider"></div>
+        <div class="drawer-section-label">Sao lưu cục bộ</div>
+        <div class="drawer-group">
+          <button type="button" class="drawer-item" id="btn-export-backup">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"></path>
+              <polyline points="7 10 12 15 17 10"></polyline>
+              <line x1="12" y1="15" x2="12" y2="3"></line>
+            </svg>
+            <span>Xuất sao lưu JSON</span>
+          </button>
+
+          <button type="button" class="drawer-item" id="btn-import-backup">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"></path>
+              <polyline points="17 8 12 3 7 8"></polyline>
+              <line x1="12" y1="3" x2="12" y2="15"></line>
+            </svg>
+            <span>Nhập sao lưu JSON</span>
+          </button>
+          <input type="file" id="input-import-file" accept=".json,application/json" hidden>
+        </div>
+      </div>
+    </nav>
+  </div>
+
+  <!-- Bookmark Restore Dialog (YC6, B4) -->
+  <div id="bookmark-dialog" class="overlay-layer is-hidden" role="alertdialog" aria-modal="true" aria-labelledby="bookmark-dialog-title">
+    <div class="overlay-scrim"></div>
+    <div class="glass-panel dialog-card">
+      <h2 id="bookmark-dialog-title" class="panel-title">Tiếp tục từ vị trí cũ?</h2>
+      <p class="dialog-message">Bạn có muốn đi đến vị trí trước đó không?</p>
+      <p id="bookmark-dialog-preview" class="dialog-preview"></p>
+      <div class="dialog-actions">
+        <button type="button" id="btn-bookmark-no" class="btn-secondary">Không</button>
+        <button type="button" id="btn-bookmark-yes" class="btn-primary">Có</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="toast is-hidden" role="status" aria-live="polite"></div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>

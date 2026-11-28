@@ -1,0 +1,41 @@
+{
+  "app": "The Vault",
+  "built_at": "2026-11-28 20:04",
+  "categories": [
+    {
+      "id": "idioms",
+      "title": "Idioms",
+      "subtitle": "Thành ngữ tiếng Anh thông dụng",
+      "file": "idioms.json",
+      "count": 9356
+    },
+    {
+      "id": "phrasal_verbs",
+      "title": "Phrasal Verbs",
+      "subtitle": "Cụm động từ song ngữ & quy tắc",
+      "file": "phrasal_verbs.json",
+      "count": 1000
+    },
+    {
+      "id": "proverbs",
+      "title": "Proverbs",
+      "subtitle": "Tục ngữ & châm ngôn phương Tây",
+      "file": "proverbs.json",
+      "count": 468
+    },
+    {
+      "id": "slangs",
+      "title": "Slangs",
+      "subtitle": "Tiếng lóng khẩu ngữ & vùng miền",
+      "file": "slangs.json",
+      "count": 586
+    },
+    {
+      "id": "vocab",
+      "title": "Vocab B2–C2",
+      "subtitle": "Từ vựng nâng cao & học thuật",
+      "file": "vocab.json",
+      "count": 6076
+    }
+  ]
+}

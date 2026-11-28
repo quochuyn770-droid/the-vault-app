@@ -1,0 +1,9 @@
+node_modules/
+android/app/build/
+android/build/
+android/local.properties
+.gradle/
+**/.gradle/
+.DS_Store
+Thumbs.db
+*.log

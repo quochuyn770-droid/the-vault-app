@@ -1,0 +1,20 @@
+{
+  "name": "The Vault",
+  "short_name": "The Vault",
+  "description": "Ứng dụng học tiếng Anh offline — Idioms, Phrasal Verbs, Proverbs, Slangs & Vocab",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0b122b",
+  "theme_color": "#0b122b",
+  "lang": "vi",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

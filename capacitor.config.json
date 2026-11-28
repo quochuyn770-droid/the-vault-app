@@ -1,0 +1,8 @@
+{
+  "appId": "com.personal.thevault",
+  "appName": "The Vault",
+  "webDir": "web",
+  "server": {
+    "androidScheme": "https"
+  }
+}
