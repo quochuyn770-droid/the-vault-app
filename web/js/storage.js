@@ -7,6 +7,65 @@
 const STORAGE_KEY = 'the_vault_state_v1';
 const SCHEMA_VERSION = 2;
 
+export const DEFAULT_FONT_ID = 'hlcomic1';
+
+export const APP_FONTS = [
+  {
+    id: 'system',
+    name: 'Mặc định hệ thống',
+    stack: "system-ui, -apple-system, 'Roboto', sans-serif",
+    description: '100% offline · Nhẹ, chuẩn hiển thị theo thiết bị',
+    sample: 'Tiếng Việt dễ đọc – The Vault',
+    offline: true,
+  },
+  {
+    id: 'hlcomic1',
+    name: 'HL Comic 1',
+    stack: "'HLComic1', system-ui, sans-serif",
+    description: '100% offline · Phông truyện tranh tích hợp sẵn',
+    sample: 'Tiếng Việt dễ đọc – The Vault',
+    offline: true,
+  },
+  {
+    id: 'be-vietnam-pro',
+    name: 'Be Vietnam Pro',
+    stack: "'Be Vietnam Pro', system-ui, sans-serif",
+    description: 'Thiết kế riêng cho tiếng Việt · Sắc nét, cân đối',
+    sample: 'Tiếng Việt dễ đọc – The Vault',
+    offline: false,
+  },
+  {
+    id: 'lexend',
+    name: 'Lexend',
+    stack: "'Lexend', system-ui, sans-serif",
+    description: 'Thoáng chữ · Giảm mỏi mắt khi học từ vựng lâu',
+    sample: 'Tiếng Việt dễ đọc – The Vault',
+    offline: false,
+  },
+  {
+    id: 'nunito',
+    name: 'Nunito',
+    stack: "'Nunito', system-ui, sans-serif",
+    description: 'Nét tròn thân thiện · Rất dễ đọc trên điện thoại',
+    sample: 'Tiếng Việt dễ đọc – The Vault',
+    offline: false,
+  },
+  {
+    id: 'lora',
+    name: 'Lora',
+    stack: "'Lora', Georgia, serif",
+    description: 'Phông có chân kiểu sách giấy · Đọc nghĩa dài dịu mắt',
+    sample: 'Tiếng Việt dễ đọc – The Vault',
+    offline: false,
+  },
+];
+
+const VALID_FONT_IDS = new Set(APP_FONTS.map((f) => f.id));
+
+export function getFontOptionById(fontId) {
+  return APP_FONTS.find((f) => f.id === fontId) || APP_FONTS.find((f) => f.id === DEFAULT_FONT_ID) || APP_FONTS[0];
+}
+
 export const DEFAULT_REMINDER_CONFIG = {
   enabled: false,
   title: 'The Vault nhớ bạn rồi!',
@@ -31,12 +90,19 @@ function createEmptyState() {
     shuffleState: {},
     settings: {
       autoExpandOnScroll: false,
+      fontId: DEFAULT_FONT_ID,
     },
     countdown: {
       customEvents: [],
       deletedIds: [],
     },
     reminder: { ...DEFAULT_REMINDER_CONFIG, weekdays: [...DEFAULT_REMINDER_CONFIG.weekdays] },
+    inactivityAlerts: {
+      lastActiveAt: 0,
+      lastAlertCycleKey: '',
+      lastAlertAt: 0,
+      history: [],
+    },
   };
 }
 
@@ -159,6 +225,10 @@ function sanitizeState(raw) {
 
   if (raw.settings && typeof raw.settings === 'object') {
     base.settings.autoExpandOnScroll = Boolean(raw.settings.autoExpandOnScroll);
+    const rawFont = typeof raw.settings.fontId === 'string' ? raw.settings.fontId : raw.settings.font;
+    if (typeof rawFont === 'string' && VALID_FONT_IDS.has(rawFont)) {
+      base.settings.fontId = rawFont;
+    }
   }
 
   if (raw.countdown && typeof raw.countdown === 'object') {
@@ -184,6 +254,51 @@ function sanitizeState(raw) {
   if (raw.reminder && typeof raw.reminder === 'object') {
     base.reminder = sanitizeReminder(raw.reminder);
   }
+
+  const rawAlerts = raw.inactivityAlerts && typeof raw.inactivityAlerts === 'object' ? raw.inactivityAlerts : null;
+  const seenAlertKeys = new Set();
+  const sanitizedHistory = [];
+  if (rawAlerts && Array.isArray(rawAlerts.history)) {
+    for (let i = 0; i < rawAlerts.history.length; i++) {
+      const h = rawAlerts.history[i];
+      if (!h || typeof h !== 'object') continue;
+      const triggeredAt = typeof h.triggeredAt === 'number' && Number.isFinite(h.triggeredAt) ? h.triggeredAt : 0;
+      if (!triggeredAt) continue;
+      const cycleKey = typeof h.cycleKey === 'string' ? h.cycleKey : '';
+      if (cycleKey && seenAlertKeys.has(cycleKey)) continue;
+      if (cycleKey) seenAlertKeys.add(cycleKey);
+      sanitizedHistory.push({
+        id: typeof h.id === 'string' && h.id ? h.id : `alert_${triggeredAt}_${i}`,
+        triggeredAt,
+        dueAt: typeof h.dueAt === 'number' && Number.isFinite(h.dueAt) ? h.dueAt : triggeredAt,
+        lastActiveAt: typeof h.lastActiveAt === 'number' && Number.isFinite(h.lastActiveAt) ? h.lastActiveAt : 0,
+        elapsedHours: typeof h.elapsedHours === 'number' && Number.isFinite(h.elapsedHours) ? Math.max(0, h.elapsedHours) : 24,
+        thresholdHours: typeof h.thresholdHours === 'number' && Number.isFinite(h.thresholdHours) ? Math.max(1, h.thresholdHours) : 24,
+        cycleKey,
+      });
+    }
+  }
+  const rawLastActive =
+    (rawAlerts && typeof rawAlerts.lastActiveAt === 'number' && Number.isFinite(rawAlerts.lastActiveAt) && rawAlerts.lastActiveAt > 0
+      ? rawAlerts.lastActiveAt
+      : 0) ||
+    (typeof raw.lastActiveAt === 'number' && Number.isFinite(raw.lastActiveAt) && raw.lastActiveAt > 0
+      ? raw.lastActiveAt
+      : 0) ||
+    base.reminder.lastStudyAt ||
+    0;
+
+  base.inactivityAlerts = {
+    lastActiveAt: rawLastActive,
+    lastAlertCycleKey: rawAlerts && typeof rawAlerts.lastAlertCycleKey === 'string' ? rawAlerts.lastAlertCycleKey : '',
+    lastAlertAt:
+      rawAlerts && typeof rawAlerts.lastAlertAt === 'number' && Number.isFinite(rawAlerts.lastAlertAt)
+        ? rawAlerts.lastAlertAt
+        : sanitizedHistory.length > 0
+          ? sanitizedHistory[sanitizedHistory.length - 1].triggeredAt
+          : 0,
+    history: sanitizedHistory.slice(-500),
+  };
 
   return base;
 }
@@ -304,7 +419,7 @@ class VaultStorage {
     this._save();
   }
 
-  // ---------- Global Settings (Auto-Expand on Scroll) ----------
+  // ---------- Global Settings (Auto-Expand on Scroll & Typography) ----------
 
   getAutoExpandOnScroll() {
     return Boolean(this.state.settings.autoExpandOnScroll);
@@ -313,6 +428,18 @@ class VaultStorage {
   setAutoExpandOnScroll(enabled) {
     this.state.settings.autoExpandOnScroll = Boolean(enabled);
     this._save();
+  }
+
+  getFontId() {
+    const id = this.state.settings && this.state.settings.fontId;
+    return typeof id === 'string' && VALID_FONT_IDS.has(id) ? id : DEFAULT_FONT_ID;
+  }
+
+  setFontId(fontId) {
+    const next = typeof fontId === 'string' && VALID_FONT_IDS.has(fontId) ? fontId : DEFAULT_FONT_ID;
+    this.state.settings.fontId = next;
+    this._save();
+    return next;
   }
 
   // ---------- Custom Countdown Events & Deletions ----------
@@ -364,25 +491,110 @@ class VaultStorage {
 
   recordStudyActivity(ts = Date.now()) {
     this.state.reminder.lastStudyAt = ts;
+    this.state.inactivityAlerts.lastActiveAt = ts;
     this._save();
   }
 
-  // ---------- Backup Export / Import ----------
+  // ---------- 24h Inactivity Warning History ----------
+
+  getInactivityAlertState() {
+    const a = this.state.inactivityAlerts;
+    return {
+      lastActiveAt: a.lastActiveAt || this.state.reminder.lastStudyAt || 0,
+      lastAlertCycleKey: a.lastAlertCycleKey || '',
+      lastAlertAt: a.lastAlertAt || 0,
+      history: Array.isArray(a.history) ? a.history.map((item) => ({ ...item })) : [],
+    };
+  }
+
+  setLastActiveAt(ts = Date.now()) {
+    if (typeof ts !== 'number' || !Number.isFinite(ts) || ts <= 0) return;
+    this.state.inactivityAlerts.lastActiveAt = ts;
+    if (!this.state.reminder.lastStudyAt) {
+      this.state.reminder.lastStudyAt = ts;
+    }
+    this._save();
+  }
+
+  recordInactivityAlert({
+    triggeredAt = Date.now(),
+    dueAt = Date.now(),
+    lastActiveAt = 0,
+    elapsedHours = 24,
+    thresholdHours = 24,
+    cycleKey = '',
+  }) {
+    const alerts = this.state.inactivityAlerts;
+    if (cycleKey) {
+      if (alerts.lastAlertCycleKey === cycleKey) return false;
+      if (alerts.history.some((h) => h.cycleKey === cycleKey)) return false;
+    }
+
+    const entry = {
+      id: `alert_${triggeredAt}_${Math.random().toString(36).slice(2, 7)}`,
+      triggeredAt,
+      dueAt,
+      lastActiveAt,
+      elapsedHours: Math.round(elapsedHours * 10) / 10,
+      thresholdHours,
+      cycleKey,
+    };
+
+    alerts.history.push(entry);
+    if (alerts.history.length > 500) {
+      alerts.history = alerts.history.slice(-500);
+    }
+    if (cycleKey) {
+      alerts.lastAlertCycleKey = cycleKey;
+    }
+    alerts.lastAlertAt = triggeredAt;
+    this._save();
+    return true;
+  }
+
+  // ---------- Backup Export / Import (Compact .txt JSON, No shuffleOrder) ----------
 
   exportBackupJson() {
+    const compactBookmarks = {};
+    for (const [catId, bm] of Object.entries(this.state.bookmarks)) {
+      if (bm && typeof bm === 'object' && typeof bm.itemId === 'string' && bm.itemId) {
+        compactBookmarks[catId] = {
+          itemId: bm.itemId,
+          mode: bm.mode === 'shuffle' ? 'shuffle' : 'alphabet',
+          updatedAt: typeof bm.updatedAt === 'number' ? bm.updatedAt : Date.now(),
+        };
+      }
+    }
+
+    const compactData = {
+      version: SCHEMA_VERSION,
+      learned: this.state.learned,
+      bookmarks: compactBookmarks,
+      modes: this.state.modes,
+      settings: this.state.settings,
+      countdown: this.state.countdown,
+      reminder: this.state.reminder,
+      inactivityAlerts: this.state.inactivityAlerts,
+    };
+
     const payload = {
       app: 'The Vault',
       version: SCHEMA_VERSION,
       exportedAt: new Date().toISOString(),
-      data: this.state,
+      data: compactData,
     };
-    return JSON.stringify(payload, null, 2);
+    return JSON.stringify(payload);
   }
 
   importBackupJson(jsonText) {
+    const cleaned = String(jsonText || '').replace(/^\uFEFF/, '').trim();
+    if (!cleaned) {
+      return { ok: false, error: 'Tệp sao lưu trống.' };
+    }
+
     let parsed;
     try {
-      parsed = JSON.parse(jsonText);
+      parsed = JSON.parse(cleaned);
     } catch {
       return { ok: false, error: 'Tệp không phải định dạng JSON hợp lệ.' };
     }
@@ -396,12 +608,23 @@ class VaultStorage {
       return { ok: false, error: 'Tệp sao lưu không đúng cấu trúc của The Vault.' };
     }
 
+    const prevFontId = this.getFontId();
+    const hasBackupFont = Boolean(
+      candidate.settings &&
+        typeof candidate.settings === 'object' &&
+        typeof (candidate.settings.fontId || candidate.settings.font) === 'string'
+    );
+
     this.state = sanitizeState(candidate);
+    if (!hasBackupFont) {
+      this.state.settings.fontId = prevFontId;
+    }
     this._save();
     return {
       ok: true,
       learnedCount: Object.keys(this.state.learned).length,
       bookmarkCount: Object.keys(this.state.bookmarks).length,
+      alertCount: this.state.inactivityAlerts.history.length,
     };
   }
 }

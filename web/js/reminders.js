@@ -46,6 +46,27 @@ function formatDateTimeVi(date) {
   return `${hh}:${min} · ${dd}/${mm}/${yyyy}`;
 }
 
+function formatDateTimeWithSecVi(date) {
+  if (!date || !(date instanceof Date) || Number.isNaN(date.getTime())) return '—';
+  const dd = String(date.getDate()).padStart(2, '0');
+  const mm = String(date.getMonth() + 1).padStart(2, '0');
+  const yyyy = date.getFullYear();
+  const hh = String(date.getHours()).padStart(2, '0');
+  const min = String(date.getMinutes()).padStart(2, '0');
+  const sec = String(date.getSeconds()).padStart(2, '0');
+  return `${hh}:${min}:${sec} · ${dd}/${mm}/${yyyy}`;
+}
+
+function formatElapsedHoursVi(hours) {
+  const safe = Math.max(1, Math.floor(Number(hours) || 24));
+  if (safe >= 48) {
+    const days = Math.floor(safe / 24);
+    const remH = safe % 24;
+    return remH > 0 ? `${days} ngày ${remH} giờ` : `${days} ngày`;
+  }
+  return `${safe} giờ`;
+}
+
 /**
  * Pure scheduler function: computes the next N fire timestamps (Date[]) in local time
  * based on user config and last study activity timestamp.
@@ -118,11 +139,96 @@ export class ReminderManager {
     this.onNotify = typeof onNotify === 'function' ? onNotify : () => {};
     this.foregroundTimeoutId = null;
     this.mountEl = null;
+    this._nativeListenersBound = false;
+  }
+
+  /**
+   * Checks whether the user has exceeded the 24h (or configured reminder) inactivity window
+   * since lastActiveAt, and records +1 warning with deduplication per overdue cycle.
+   */
+  checkInactivityAlert(now = Date.now()) {
+    const cfg = storage.getReminderConfig();
+    const alertState = storage.getInactivityAlertState();
+    const anchorAt =
+      alertState.lastActiveAt > 0
+        ? alertState.lastActiveAt
+        : cfg.lastStudyAt > 0
+          ? cfg.lastStudyAt
+          : 0;
+
+    if (!anchorAt) {
+      storage.setLastActiveAt(now);
+      return { triggered: false, totalCount: alertState.history.length };
+    }
+
+    const thresholdHours = cfg.enabled ? Math.max(1, Number(cfg.inactivityHours) || 24) : 24;
+    const thresholdMs = thresholdHours * MS_PER_HOUR;
+    const elapsedMs = now - anchorAt;
+
+    if (elapsedMs < thresholdMs) {
+      return { triggered: false, totalCount: alertState.history.length };
+    }
+
+    const elapsedHours = elapsedMs / MS_PER_HOUR;
+    const cycleIndex = Math.max(1, Math.floor(elapsedMs / thresholdMs));
+    const dueAt = anchorAt + cycleIndex * thresholdMs;
+    const cycleKey = `${anchorAt}_${thresholdHours}_${cycleIndex}`;
+
+    const added = storage.recordInactivityAlert({
+      triggeredAt: now,
+      dueAt,
+      lastActiveAt: anchorAt,
+      elapsedHours,
+      thresholdHours,
+      cycleKey,
+    });
+
+    const totalCount = storage.getInactivityAlertState().history.length;
+    if (added) {
+      this.refreshAlertsView();
+    }
+
+    return {
+      triggered: added,
+      overdue: true,
+      elapsedHours,
+      thresholdHours,
+      totalCount,
+    };
+  }
+
+  _bindNativeNotificationListeners() {
+    if (this._nativeListenersBound) return;
+    const nativePlugin = getNativeLocalNotifications();
+    if (!nativePlugin || typeof nativePlugin.addListener !== 'function') return;
+
+    this._nativeListenersBound = true;
+    try {
+      nativePlugin.addListener('localNotificationReceived', (notification) => {
+        const id = Number(notification?.id);
+        if (id >= REMINDER_BASE_ID && id < REMINDER_BASE_ID + MAX_SCHEDULED_OCCURRENCES) {
+          this.checkInactivityAlert(Date.now());
+        }
+      });
+      nativePlugin.addListener('localNotificationActionPerformed', (action) => {
+        const id = Number(action?.notification?.id);
+        if (id >= REMINDER_BASE_ID && id < REMINDER_BASE_ID + MAX_SCHEDULED_OCCURRENCES) {
+          this.checkInactivityAlert(Date.now());
+        }
+      });
+    } catch (err) {
+      console.warn('Could not bind native notification listeners:', err);
+    }
   }
 
   async initOnAppBoot() {
+    this._bindNativeNotificationListeners();
+
     const cfg = storage.getReminderConfig();
     const now = Date.now();
+
+    // Check 24h+ inactivity warning first before mutating anchor timestamps
+    const alertRes = this.checkInactivityAlert(now);
 
     // Check if the user returned AFTER exceeding inactivity threshold while reminders are enabled
     if (cfg.enabled && cfg.lastStudyAt > 0) {
@@ -132,6 +238,8 @@ export class ReminderManager {
         await this._deliverWebNotification(cfg.title, cfg.body);
         storage.saveReminderConfig({ lastNotifiedAt: now });
       }
+    } else if (alertRes.triggered) {
+      this.onNotify(`Đã đánh dấu cảnh báo quá ${alertRes.thresholdHours}h chưa học từ (lần #${alertRes.totalCount}).`);
     }
 
     // Initialize anchor timestamp on first boot if never set
@@ -142,6 +250,24 @@ export class ReminderManager {
     if (cfg.enabled) {
       await this.syncSchedule();
     }
+  }
+
+  async onForegroundResume() {
+    const now = Date.now();
+    const alertRes = this.checkInactivityAlert(now);
+    if (alertRes.triggered) {
+      const cfg = storage.getReminderConfig();
+      if (cfg.enabled) {
+        const sinceLastNotifyHours = cfg.lastNotifiedAt > 0 ? (now - cfg.lastNotifiedAt) / MS_PER_HOUR : Infinity;
+        if (sinceLastNotifyHours >= Math.min(6, cfg.inactivityHours)) {
+          await this._deliverWebNotification(cfg.title, cfg.body);
+          storage.saveReminderConfig({ lastNotifiedAt: now });
+        }
+      } else {
+        this.onNotify(`Đã đánh dấu cảnh báo quá ${alertRes.thresholdHours}h chưa học từ (lần #${alertRes.totalCount}).`);
+      }
+    }
+    this.refreshAlertsView();
   }
 
   /**
@@ -256,10 +382,12 @@ export class ReminderManager {
         this.foregroundTimeoutId = window.setTimeout(async () => {
           const latest = storage.getReminderConfig();
           if (!latest.enabled) return;
-          const elapsed = (Date.now() - (latest.lastStudyAt || 0)) / MS_PER_HOUR;
+          const nowTs = Date.now();
+          const elapsed = (nowTs - (latest.lastStudyAt || 0)) / MS_PER_HOUR;
           if (elapsed >= latest.inactivityHours) {
+            this.checkInactivityAlert(nowTs);
             await this._deliverWebNotification(latest.title, latest.body);
-            storage.saveReminderConfig({ lastNotifiedAt: Date.now() });
+            storage.saveReminderConfig({ lastNotifiedAt: nowTs });
           }
           await this.syncSchedule();
         }, delay);
@@ -332,8 +460,67 @@ export class ReminderManager {
 
   // ---------- Settings View UI ----------
 
+  _buildAlertsSectionInnerHtml() {
+    const alertState = storage.getInactivityAlertState();
+    const history = alertState.history || [];
+    const total = history.length;
+
+    const listHtml =
+      total > 0
+        ? `
+          <ul class="alert-history-list" aria-label="Danh sách các lần bị cảnh báo quá 24 giờ">
+            ${history
+              .slice()
+              .reverse()
+              .map((entry, idx) => {
+                const orderNum = total - idx;
+                const timeStr = formatDateTimeWithSecVi(new Date(entry.triggeredAt));
+                const elapsedStr = formatElapsedHoursVi(entry.elapsedHours);
+                return `
+                  <li class="alert-history-item">
+                    <div class="alert-history-left">
+                      <span class="alert-history-num">#${orderNum}</span>
+                      <span class="alert-history-time">${timeStr}</span>
+                    </div>
+                    <span class="alert-history-meta">Vắng ${elapsedStr}</span>
+                  </li>
+                `;
+              })
+              .join('')}
+          </ul>
+        `
+        : '';
+
+    return `
+      <div class="rem-status-head">
+        <div>
+          <p class="eyebrow-tag">THEO DÕI CHUYÊN CẦN</p>
+          <h2 class="panel-title">Cảnh báo quá 24h</h2>
+        </div>
+        <span class="alert-count-badge ${total > 0 ? 'has-alerts' : ''}">${total.toLocaleString('vi-VN')} lần</span>
+      </div>
+      <p class="alert-summary-text">
+        ${
+          total === 0
+            ? 'Chưa có lần cảnh báo nào. Mỗi khi vượt quá mốc 24 giờ (hoặc ngưỡng nhắc học) mà bạn chưa vào app học từ, hệ thống sẽ tự động ghi nhận tại đây.'
+            : `Tổng số lần bị đánh dấu cảnh báo: <strong>${total.toLocaleString('vi-VN')} lần</strong>. Dưới đây là chi tiết thời điểm từng lần bị đánh dấu (mới nhất ở trên):`
+        }
+      </p>
+      ${listHtml}
+    `;
+  }
+
+  refreshAlertsView() {
+    if (!this.mountEl) return;
+    const card = this.mountEl.querySelector('#rem-alerts-card');
+    if (card) {
+      card.innerHTML = this._buildAlertsSectionInnerHtml();
+    }
+  }
+
   async mountView(mountEl) {
     this.mountEl = mountEl;
+    this.checkInactivityAlert(Date.now());
     const cfg = storage.getReminderConfig();
     const perm = await this.getPermissionStatus();
     const upcoming = computeUpcomingReminderDates(cfg, new Date(), 3);
@@ -383,6 +570,10 @@ export class ReminderManager {
             ? '<p class="rem-note">Trên bản Android APK (Capacitor), thông báo hoạt động hoàn toàn offline ngay cả khi đóng app. Trên trình duyệt web Chrome, thông báo sẽ hiện khi có quyền Notification và app được mở hoặc mở lại sau thời gian vắng mặt.</p>'
             : ''
         }
+      </section>
+
+      <section class="rem-card rem-alerts-card" id="rem-alerts-card" aria-label="Cảnh báo quá 24 giờ">
+        ${this._buildAlertsSectionInnerHtml()}
       </section>
 
       <form id="rem-form" class="rem-card rem-form">

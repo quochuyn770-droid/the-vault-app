@@ -8,19 +8,19 @@
  *       w(d) = 0.88 ^ d   (half-life ~5.4 days, so recent study habits weigh more)
  * - Active span is capped to days since the earliest tick inside the window
  *   (so brand-new learners are not unfairly penalized for days before joining),
- *   while still requiring at least 2 distinct active learning days before
- *   projecting a completion date.
+ *   and projects a completion date immediately once at least 1 item is learned
+ *   (even on day 1).
  * - Daily pace (items/day) = sum(dailyCount[d] * w(d)) / sum(w(d))
  * - Estimated completion date = today + ceil(remaining / pace) days (local time).
  * - Handles two explicit states:
  *   1. "Đã hoàn thành" when remaining === 0 (and total > 0)
- *   2. "Chưa đủ dữ liệu để ước lượng" when 0 learned or fewer than 2 distinct study days.
+ *   2. "Chưa đủ dữ liệu để ước lượng" only when 0 items have been learned.
  */
 
 const PRIMARY_WINDOW_DAYS = 21;
 const MAX_WINDOW_DAYS = 30;
 const DECAY_FACTOR = 0.88;
-const MIN_DISTINCT_STUDY_DAYS = 2;
+const MIN_DISTINCT_STUDY_DAYS = 1;
 const MS_PER_DAY = 86400000;
 
 function startOfLocalDay(date) {
@@ -56,7 +56,7 @@ export function estimateCompletion(timestamps, total, learnedCount, now = new Da
     };
   }
 
-  if (!timestamps.length || learnedCount <= 0) {
+  if (learnedCount <= 0) {
     return {
       status: 'insufficient',
       label: 'Chưa đủ dữ liệu để ước lượng',
@@ -71,33 +71,20 @@ export function estimateCompletion(timestamps, total, learnedCount, now = new Da
 
   // Bucket timestamps by daysAgo (0 = today, 1 = yesterday, ...)
   const countsByDay = new Map();
-  let distinctAllTimeDays = 0;
-  const seenDays = new Set();
+  let earliestDayStart = null;
 
   for (let i = 0; i < timestamps.length; i++) {
     const ts = timestamps[i];
     if (typeof ts !== 'number' || !Number.isFinite(ts)) continue;
     const dayStart = startOfLocalDay(new Date(ts)).getTime();
-    const daysAgo = Math.floor((todayStart - dayStart) / MS_PER_DAY);
-    if (daysAgo < 0) continue; // ignore future clock-skew timestamps
+    const daysAgo = Math.max(0, Math.floor((todayStart - dayStart) / MS_PER_DAY));
 
-    seenDays.add(dayStart);
+    if (earliestDayStart === null || dayStart < earliestDayStart) {
+      earliestDayStart = dayStart;
+    }
     if (daysAgo < MAX_WINDOW_DAYS) {
       countsByDay.set(daysAgo, (countsByDay.get(daysAgo) || 0) + 1);
     }
-  }
-  distinctAllTimeDays = seenDays.size;
-
-  // Require at least 2 distinct study days so single-session spikes do not skew estimates
-  if (distinctAllTimeDays < MIN_DISTINCT_STUDY_DAYS) {
-    return {
-      status: 'insufficient',
-      label: 'Chưa đủ dữ liệu để ước lượng',
-      detail: '',
-      daysRemaining: null,
-      dailyRate: null,
-      estimatedDate: null,
-    };
   }
 
   const computeWeightedRate = (windowDays) => {
@@ -130,8 +117,16 @@ export function estimateCompletion(timestamps, total, learnedCount, now = new Da
   if (dailyRate <= 0.001) {
     dailyRate = computeWeightedRate(MAX_WINDOW_DAYS);
   }
-
   if (dailyRate <= 0.001) {
+    // Fallback to all-time average pace when all learned items are older than MAX_WINDOW_DAYS
+    const totalSpanDays =
+      earliestDayStart !== null
+        ? Math.max(1, Math.floor((todayStart - earliestDayStart) / MS_PER_DAY) + 1)
+        : 1;
+    dailyRate = learnedCount / totalSpanDays;
+  }
+
+  if (dailyRate <= 0) {
     return {
       status: 'insufficient',
       label: 'Chưa đủ dữ liệu để ước lượng',

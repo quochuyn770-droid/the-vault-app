@@ -3,7 +3,7 @@
  */
 
 import { ThemeEngine } from './theme.js';
-import { storage, hashIdOrder } from './storage.js';
+import { storage, hashIdOrder, APP_FONTS, getFontOptionById } from './storage.js';
 import { calculateProgressReport, formatPercent } from './progress.js';
 import { VirtualList } from './virtual-list.js';
 import { CountdownViewController } from './countdown.js';
@@ -31,21 +31,41 @@ export function formatInlineText(raw) {
     .replace(/\*([^*\n]+?)\*/g, '<em>$1</em>');
 }
 
+function foldSearchText(raw) {
+  return String(raw || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd');
+}
+
+function highlightMatchHtml(raw, queryLower) {
+  const str = String(raw || '');
+  if (!queryLower) return escapeHtml(str);
+  const idx = str.toLowerCase().indexOf(queryLower);
+  if (idx < 0) return escapeHtml(str);
+  const before = escapeHtml(str.slice(0, idx));
+  const hit = escapeHtml(str.slice(idx, idx + queryLower.length));
+  const after = escapeHtml(str.slice(idx + queryLower.length));
+  return `${before}<mark class="search-mark">${hit}</mark>${after}`;
+}
+
 /**
- * Pure geometry helper for the 2/3 detail scroll-past threshold (Auto-Expand on Scroll).
- * - direction > 0 (scrolling down): collapses once >= 2/3 of detail height has scrolled past viewport top.
- * - direction < 0 (scrolling up):   collapses once >= 2/3 of detail height has scrolled past viewport bottom.
+ * Pure geometry helper for detail scroll-past threshold (Auto-Expand on Scroll).
+ * - direction > 0 (scrolling down): advances once >= 55% of detail height has scrolled past viewport top.
+ * - direction < 0 (scrolling up):   steps back strictly once >= 50% of detail height is obscured below viewport bottom.
  */
 export function hasPassedTwoThirdsDetail(detailRect, viewRect, direction) {
   const h = detailRect.bottom - detailRect.top;
   if (h <= 12) return false;
   if (direction > 0) {
     const passedTop = Math.max(0, Math.min(h, viewRect.top - detailRect.top));
-    return passedTop >= (2 / 3) * h;
+    return passedTop >= 0.55 * h;
   }
   if (direction < 0) {
-    const passedBottom = Math.max(0, Math.min(h, detailRect.bottom - viewRect.bottom));
-    return passedBottom >= (2 / 3) * h;
+    const visibleBottom = Math.min(viewRect.bottom, typeof window !== 'undefined' ? window.innerHeight : viewRect.bottom);
+    const obscuredBottom = detailRect.bottom - visibleBottom;
+    return obscuredBottom >= 0.5 * h;
   }
   return false;
 }
@@ -190,10 +210,32 @@ class TheVaultApp {
     this.activeShuffleOrder = null;
     this.expandedIds = new Set();
 
-    // Global Auto-Expand on Scroll state
+    // Global Auto-Expand on Scroll & Typography state
     this.autoExpandEnabled = storage.getAutoExpandOnScroll();
+    this.activeFontId = storage.getFontId();
     this.autoExpandedId = null;
+    this.autoActiveIndex = -1;
     this.autoExpandedAt = 0;
+    this.autoTransitionLockUntil = 0;
+    this.autoAlignTimer = null;
+
+    // Collapsible Toolbar Options & In-Category Search state
+    this.toolbarOptionsOpen = false;
+    this.searchOpen = false;
+    this.searchDebounceTimer = null;
+    this.searchIndexCache = new Map();
+    this.highlightedItemId = null;
+    this.highlightTimer = null;
+
+    // Minimized 15s Bookmark Quick-Jump Pill state
+    this.minimizedBookmarkData = null;
+    this.minimizedBookmarkTimer = null;
+    this.minimizedBookmarkInterval = null;
+    this.minimizedBookmarkDeadline = 0;
+
+    // Hardware Back button double-tap exit guard
+    this.lastBackPressAt = 0;
+    this._webBackGuardReady = false;
 
     // Study activity throttle for reminder reset
     this.lastStudySyncAt = 0;
@@ -201,6 +243,7 @@ class TheVaultApp {
     // Timers
     this.progressAutoTimer = null;
     this.progressHideAnimTimer = null;
+    this.fontHideAnimTimer = null;
     this.toastTimer = null;
 
     // DOM references
@@ -216,6 +259,15 @@ class TheVaultApp {
 
       viewCategory: document.getElementById('view-category'),
       categoryStats: document.getElementById('category-stats'),
+      btnToolbarOptionsToggle: document.getElementById('btn-toolbar-options-toggle'),
+      toolbarOptionsDot: document.getElementById('toolbar-options-dot'),
+      categoryOptionsWrap: document.getElementById('category-options-wrap'),
+      btnCategorySearchToggle: document.getElementById('btn-category-search-toggle'),
+      categorySearchWrap: document.getElementById('category-search-wrap'),
+      inputCategorySearch: document.getElementById('input-category-search'),
+      btnCategorySearchClear: document.getElementById('btn-category-search-clear'),
+      categorySearchMeta: document.getElementById('category-search-meta'),
+      categorySearchResults: document.getElementById('category-search-results'),
       btnAutoExpand: document.getElementById('btn-auto-expand'),
       btnSortAlpha: document.getElementById('btn-sort-alpha'),
       btnSortShuffle: document.getElementById('btn-sort-shuffle'),
@@ -237,10 +289,17 @@ class TheVaultApp {
       progressAutoBar: document.getElementById('progress-auto-bar'),
       btnCloseProgress: document.getElementById('btn-close-progress'),
 
+      fontOverlay: document.getElementById('font-overlay'),
+      fontScrim: document.getElementById('font-scrim'),
+      btnCloseFont: document.getElementById('btn-close-font'),
+      fontOptionsList: document.getElementById('font-options-list'),
+
       drawerLayer: document.getElementById('drawer-layer'),
       drawerScrim: document.getElementById('drawer-scrim'),
       btnCloseDrawer: document.getElementById('btn-close-drawer'),
       drawerCategories: document.getElementById('drawer-categories'),
+      btnDrawerFont: document.getElementById('btn-drawer-font'),
+      drawerFontBadge: document.getElementById('drawer-font-badge'),
       btnDrawerAutoExpand: document.getElementById('btn-drawer-auto-expand'),
       drawerAutoExpandBadge: document.getElementById('drawer-auto-expand-badge'),
       btnExportBackup: document.getElementById('btn-export-backup'),
@@ -251,6 +310,9 @@ class TheVaultApp {
       bookmarkPreview: document.getElementById('bookmark-dialog-preview'),
       btnBookmarkNo: document.getElementById('btn-bookmark-no'),
       btnBookmarkYes: document.getElementById('btn-bookmark-yes'),
+      btnBookmarkMini: document.getElementById('btn-bookmark-mini'),
+      bookmarkMiniTimer: document.getElementById('bookmark-mini-timer'),
+      bookmarkMiniBar: document.getElementById('bookmark-mini-bar'),
 
       toast: document.getElementById('toast'),
     };
@@ -276,7 +338,10 @@ class TheVaultApp {
 
   async init() {
     this.theme.start();
+    this._applyFont(this.activeFontId, { persist: false });
+    this._renderFontOptions();
     this._bindEvents();
+    this._setupHardwareBackAndLifecycle();
     this._syncAutoExpandUi();
 
     if ('speechSynthesis' in window) {
@@ -288,7 +353,7 @@ class TheVaultApp {
     this._renderDrawerCategories();
     this._updateNavHighlight();
 
-    // Check overdue inactivity reminder & refresh native schedule
+    // Check overdue 24h inactivity alert / reminder & refresh native schedule
     this.reminderManager.initOnAppBoot();
 
     // YC2: Show progress overlay for exactly 3 seconds on initial entry
@@ -336,9 +401,39 @@ class TheVaultApp {
       });
     });
 
+    // Collapsible Category Toolbar Options & In-Category Search
+    this.el.btnToolbarOptionsToggle.addEventListener('click', () => this._toggleToolbarOptions());
+    this.el.btnCategorySearchToggle.addEventListener('click', () => this._toggleCategorySearch());
+    this.el.inputCategorySearch.addEventListener('input', () => this._onCategorySearchInput());
+    this.el.inputCategorySearch.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        const firstResult = this.el.categorySearchResults.querySelector('.search-result-item');
+        if (firstResult) {
+          e.preventDefault();
+          firstResult.click();
+        }
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        this._closeCategorySearch();
+      }
+    });
+    this.el.btnCategorySearchClear.addEventListener('click', () => {
+      this.el.inputCategorySearch.value = '';
+      this._clearCategorySearchResults();
+      this.el.inputCategorySearch.focus();
+    });
+
     // Global Auto-Expand toggle (available both in Category toolbar & Drawer)
     this.el.btnAutoExpand.addEventListener('click', () => this._toggleAutoExpand());
     this.el.btnDrawerAutoExpand.addEventListener('click', () => this._toggleAutoExpand());
+
+    // Font picker trigger & overlay dismiss
+    this.el.btnDrawerFont.addEventListener('click', () => {
+      this.closeDrawer();
+      this.showFontOverlay();
+    });
+    this.el.btnCloseFont.addEventListener('click', () => this.hideFontOverlay());
+    this.el.fontScrim.addEventListener('click', () => this.hideFontOverlay());
 
     // Progress overlay dismiss
     this.el.btnCloseProgress.addEventListener('click', (e) => {
@@ -363,20 +458,23 @@ class TheVaultApp {
     });
     this.el.btnReshuffle.addEventListener('click', () => this._reshuffleCurrentCategory());
 
-    // Bookmark restore dialog
+    // Bookmark restore dialog & 15s minimized quick-jump pill
     this.el.btnBookmarkYes.addEventListener('click', () => this._resolveBookmarkDialog(true));
     this.el.btnBookmarkNo.addEventListener('click', () => this._resolveBookmarkDialog(false));
+    this.el.btnBookmarkMini.addEventListener('click', () => this._handleMinimizedBookmarkClick());
 
     // Backup Export / Import
     this.el.btnExportBackup.addEventListener('click', () => this._exportBackup());
     this.el.btnImportBackup.addEventListener('click', () => this.el.inputImportFile.click());
     this.el.inputImportFile.addEventListener('change', (e) => this._importBackup(e));
 
-    // Lifecycle persistence: save bookmark immediately when app hides or closes (B4)
+    // Lifecycle persistence: save bookmark on hide & check 24h alerts on resume
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) {
         this._flushCurrentBookmark();
         if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+      } else {
+        this.reminderManager.onForegroundResume();
       }
     });
     window.addEventListener('pagehide', () => {
@@ -387,12 +485,429 @@ class TheVaultApp {
       if (e.key !== 'Escape') return;
       if (!this.el.bookmarkDialog.classList.contains('is-hidden')) {
         this._resolveBookmarkDialog(false);
+      } else if (!this.el.fontOverlay.classList.contains('is-hidden')) {
+        this.hideFontOverlay();
       } else if (!this.el.drawerLayer.classList.contains('is-hidden')) {
         this.closeDrawer();
       } else if (!this.el.progressOverlay.classList.contains('is-hidden')) {
         this.hideProgressOverlay();
+      } else if (this.activeView === 'category' && this.searchOpen) {
+        this._closeCategorySearch();
+      } else if (this.activeView === 'category' && this.toolbarOptionsOpen) {
+        this._setToolbarOptionsOpen(false);
       }
     });
+  }
+
+  // ---------- Hardware / Gesture Back Button & Native App Lifecycle ----------
+
+  _setupHardwareBackAndLifecycle() {
+    const capApp = window.Capacitor?.Plugins?.App;
+    const isNative = Boolean(window.Capacitor?.isNativePlatform?.());
+
+    if (capApp && typeof capApp.addListener === 'function') {
+      try {
+        capApp.addListener('backButton', () => {
+          this._handleHardwareBack({ isNative: true });
+        });
+        capApp.addListener('appStateChange', ({ isActive }) => {
+          if (isActive) {
+            this.reminderManager.onForegroundResume();
+          } else {
+            this._flushCurrentBookmark();
+            if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+          }
+        });
+      } catch (err) {
+        console.warn('Could not bind Capacitor App listeners:', err);
+      }
+    }
+
+    // Web browser / PWA popstate fallback (only when not running inside Capacitor native APK)
+    if (!isNative && typeof window !== 'undefined' && window.history) {
+      try {
+        window.history.replaceState({ vaultRoot: true }, '');
+        window.history.pushState({ vaultGuard: true }, '');
+        this._webBackGuardReady = true;
+      } catch {
+        this._webBackGuardReady = false;
+      }
+
+      window.addEventListener('popstate', () => {
+        if (!this._webBackGuardReady) return;
+        const handled = this._handleHardwareBack({ isNative: false });
+        if (handled) {
+          try {
+            window.history.pushState({ vaultGuard: true }, '');
+          } catch {
+            // Ignore history restrictions
+          }
+        } else {
+          this._webBackGuardReady = false;
+          window.history.back();
+        }
+      });
+    }
+  }
+
+  /**
+   * Priority order for Back navigation:
+   * 1) Close topmost modal / overlay / drawer / search bar / expanded options
+   * 2) Navigate back to Home if inside a category, Countdown, or Reminders view
+   * 3) On Home: double-back within 2 seconds to exit app
+   */
+  _handleHardwareBack({ isNative = false } = {}) {
+    if (!this.el.bookmarkDialog.classList.contains('is-hidden')) {
+      this._resolveBookmarkDialog(false);
+      return true;
+    }
+
+    if (!this.el.fontOverlay.classList.contains('is-hidden')) {
+      this.hideFontOverlay();
+      return true;
+    }
+
+    if (!this.el.drawerLayer.classList.contains('is-hidden')) {
+      this.closeDrawer();
+      return true;
+    }
+
+    if (!this.el.progressOverlay.classList.contains('is-hidden')) {
+      this.hideProgressOverlay();
+      return true;
+    }
+
+    if (this.activeView === 'category' && this.searchOpen) {
+      this._closeCategorySearch();
+      return true;
+    }
+
+    if (this.activeView === 'category' && this.toolbarOptionsOpen) {
+      this._setToolbarOptionsOpen(false);
+      return true;
+    }
+
+    if (this.activeView !== 'home') {
+      this.navigateHome();
+      return true;
+    }
+
+    const now = Date.now();
+    if (now - this.lastBackPressAt <= 2000) {
+      this.lastBackPressAt = 0;
+      if (isNative) {
+        const capApp = window.Capacitor?.Plugins?.App;
+        if (capApp && typeof capApp.exitApp === 'function') {
+          capApp.exitApp();
+        }
+      }
+      return false;
+    }
+
+    this.lastBackPressAt = now;
+    this.showToast('Nhấn quay lại lần nữa để thoát', 2000);
+    return true;
+  }
+
+  // ---------- Collapsible Category Toolbar Options ----------
+
+  _setToolbarOptionsOpen(open) {
+    this.toolbarOptionsOpen = Boolean(open);
+    this.el.categoryOptionsWrap.classList.toggle('is-open', this.toolbarOptionsOpen);
+    this.el.categoryOptionsWrap.setAttribute('aria-hidden', String(!this.toolbarOptionsOpen));
+    this.el.btnToolbarOptionsToggle.classList.toggle('is-open', this.toolbarOptionsOpen);
+    this.el.btnToolbarOptionsToggle.setAttribute('aria-expanded', String(this.toolbarOptionsOpen));
+  }
+
+  _toggleToolbarOptions() {
+    const next = !this.toolbarOptionsOpen;
+    if (next && this.searchOpen) {
+      this._closeCategorySearch();
+    }
+    this._setToolbarOptionsOpen(next);
+  }
+
+  _updateToolbarOptionsIndicator() {
+    const activeFeature = this.autoExpandEnabled || this.activeMode === 'shuffle';
+    if (this.el.toolbarOptionsDot) {
+      this.el.toolbarOptionsDot.classList.toggle('is-lit', activeFeature);
+    }
+  }
+
+  // ---------- In-Category Collapsible Instant Search ----------
+
+  _toggleCategorySearch() {
+    if (this.searchOpen) {
+      this._closeCategorySearch();
+    } else {
+      this._openCategorySearch();
+    }
+  }
+
+  _openCategorySearch() {
+    if (this.activeView !== 'category') return;
+    if (this.toolbarOptionsOpen) {
+      this._setToolbarOptionsOpen(false);
+    }
+    this.searchOpen = true;
+    this.el.categorySearchWrap.classList.add('is-open');
+    this.el.categorySearchWrap.setAttribute('aria-hidden', 'false');
+    this.el.btnCategorySearchToggle.classList.add('is-active');
+    this.el.btnCategorySearchToggle.setAttribute('aria-expanded', 'true');
+
+    // Pre-warm search text index for current category smoothly
+    if (this.activeCategoryId) {
+      this._getCategorySearchMap(this.activeCategoryId);
+    }
+
+    requestAnimationFrame(() => {
+      if (this.searchOpen) {
+        this.el.inputCategorySearch.focus();
+      }
+    });
+  }
+
+  _closeCategorySearch({ clearQuery = false } = {}) {
+    if (this.searchDebounceTimer !== null) {
+      clearTimeout(this.searchDebounceTimer);
+      this.searchDebounceTimer = null;
+    }
+    this.searchOpen = false;
+    this.el.categorySearchWrap.classList.remove('is-open');
+    this.el.categorySearchWrap.setAttribute('aria-hidden', 'true');
+    this.el.btnCategorySearchToggle.classList.remove('is-active');
+    this.el.btnCategorySearchToggle.setAttribute('aria-expanded', 'false');
+    this.el.inputCategorySearch.blur();
+
+    if (clearQuery) {
+      this.el.inputCategorySearch.value = '';
+      this._clearCategorySearchResults();
+    }
+  }
+
+  _clearCategorySearchResults() {
+    this.el.btnCategorySearchClear.classList.add('is-hidden');
+    this.el.categorySearchMeta.textContent = '';
+    this.el.categorySearchMeta.classList.add('is-hidden');
+    this.el.categorySearchResults.innerHTML = '';
+    this.el.categorySearchResults.classList.add('is-hidden');
+  }
+
+  _getCategorySearchMap(catId) {
+    if (this.searchIndexCache.has(catId)) {
+      return this.searchIndexCache.get(catId);
+    }
+    const rawItems = this.itemsCache.get(catId) || this.activeItems || [];
+    const byId = new Map();
+    for (let i = 0; i < rawItems.length; i++) {
+      const it = rawItems[i];
+      const disp = String(it.display_term || it.term || '');
+      const rawT = String(it.term || '');
+      const vi = String(it.meaning_vi || '');
+      const en = String(it.meaning || '');
+      byId.set(it.id, {
+        termLower: disp.toLowerCase(),
+        rawTermLower: rawT.toLowerCase(),
+        viLower: vi.toLowerCase(),
+        viFold: foldSearchText(vi),
+        enLower: en.toLowerCase(),
+      });
+    }
+    if (rawItems.length > 0) {
+      this.searchIndexCache.set(catId, byId);
+    }
+    return byId;
+  }
+
+  _onCategorySearchInput() {
+    const val = this.el.inputCategorySearch.value;
+    this.el.btnCategorySearchClear.classList.toggle('is-hidden', !val);
+
+    if (this.searchDebounceTimer !== null) {
+      clearTimeout(this.searchDebounceTimer);
+    }
+
+    if (!val.trim()) {
+      this._clearCategorySearchResults();
+      return;
+    }
+
+    this.searchDebounceTimer = window.setTimeout(() => {
+      this.searchDebounceTimer = null;
+      this._runCategorySearch(val);
+    }, 150);
+  }
+
+  _runCategorySearch(rawQuery) {
+    if (this.activeView !== 'category' || !this.activeCategoryId) return;
+    const q = rawQuery.trim().toLowerCase();
+    if (!q) {
+      this._clearCategorySearchResults();
+      return;
+    }
+    const qFold = foldSearchText(q);
+    const searchMap = this._getCategorySearchMap(this.activeCategoryId);
+    const items = this.activeItems;
+
+    const MAX_RESULTS = 30;
+    const buckets = [[], [], [], [], [], []];
+    let totalMatches = 0;
+
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      let idxRec = searchMap.get(item.id);
+      if (!idxRec) {
+        const disp = String(item.display_term || item.term || '');
+        const rawT = String(item.term || '');
+        const vi = String(item.meaning_vi || '');
+        const en = String(item.meaning || '');
+        idxRec = {
+          termLower: disp.toLowerCase(),
+          rawTermLower: rawT.toLowerCase(),
+          viLower: vi.toLowerCase(),
+          viFold: foldSearchText(vi),
+          enLower: en.toLowerCase(),
+        };
+      }
+
+      let rank = -1;
+      if (idxRec.termLower === q || idxRec.rawTermLower === q) {
+        rank = 0;
+      } else if (idxRec.termLower.startsWith(q) || idxRec.rawTermLower.startsWith(q)) {
+        rank = 1;
+      } else if (idxRec.termLower.includes(q) || idxRec.rawTermLower.includes(q)) {
+        rank = 2;
+      } else if (idxRec.viLower.includes(q)) {
+        rank = 3;
+      } else if (idxRec.enLower.includes(q)) {
+        rank = 4;
+      } else if (qFold && idxRec.viFold.includes(qFold)) {
+        rank = 5;
+      }
+
+      if (rank >= 0) {
+        totalMatches++;
+        if (buckets[rank].length < MAX_RESULTS) {
+          buckets[rank].push({ item, index: i });
+        }
+      }
+    }
+
+    const topMatches = [];
+    for (let r = 0; r < buckets.length && topMatches.length < MAX_RESULTS; r++) {
+      const list = buckets[r];
+      for (let j = 0; j < list.length && topMatches.length < MAX_RESULTS; j++) {
+        topMatches.push(list[j]);
+      }
+    }
+
+    this.el.categorySearchMeta.classList.remove('is-hidden');
+    if (totalMatches === 0) {
+      this.el.categorySearchMeta.textContent = `Không tìm thấy kết quả cho “${rawQuery.trim()}”.`;
+      this.el.categorySearchResults.innerHTML = '';
+      this.el.categorySearchResults.classList.add('is-hidden');
+      return;
+    }
+
+    this.el.categorySearchMeta.textContent =
+      totalMatches > MAX_RESULTS
+        ? `Tìm thấy ${totalMatches.toLocaleString('vi-VN')} kết quả (hiển thị ${MAX_RESULTS} kết quả đầu)`
+        : `Tìm thấy ${totalMatches.toLocaleString('vi-VN')} kết quả`;
+
+    const frag = document.createDocumentFragment();
+    for (let i = 0; i < topMatches.length; i++) {
+      const { item, index } = topMatches[i];
+      const termText = item.display_term || item.term || item.id;
+      const previewText = item.meaning_vi || item.meaning || '';
+      const isLearned = storage.isLearned(item.id);
+
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'search-result-item';
+      btn.setAttribute('role', 'option');
+      btn.innerHTML = `
+        <span class="search-result-main">
+          <span class="search-result-term">${highlightMatchHtml(termText, q)}</span>
+          ${previewText ? `<span class="search-result-sub">${highlightMatchHtml(previewText, q)}</span>` : ''}
+        </span>
+        <span class="search-result-right">
+          ${isLearned ? '<span class="search-result-learned" aria-label="Đã học">✓</span>' : ''}
+          <span class="search-result-index">#${(index + 1).toLocaleString('vi-VN')}</span>
+        </span>
+      `;
+      btn.addEventListener('click', () => this._jumpToSearchResult(item.id, index));
+      frag.appendChild(btn);
+    }
+
+    this.el.categorySearchResults.innerHTML = '';
+    this.el.categorySearchResults.appendChild(frag);
+    this.el.categorySearchResults.classList.remove('is-hidden');
+  }
+
+  _highlightCardBriefly(itemId) {
+    if (this.highlightTimer !== null) {
+      clearTimeout(this.highlightTimer);
+      this.highlightTimer = null;
+    }
+    if (this.highlightedItemId && this.highlightedItemId !== itemId) {
+      const prevCard = this.virtualList.getCardElement(this.highlightedItemId);
+      if (prevCard) prevCard.classList.remove('is-search-highlight');
+    }
+
+    this.highlightedItemId = itemId;
+    const card = this.virtualList.getCardElement(itemId);
+    if (card) {
+      card.classList.remove('is-search-highlight');
+      void card.offsetWidth;
+      card.classList.add('is-search-highlight');
+    }
+
+    this.highlightTimer = window.setTimeout(() => {
+      this.highlightTimer = null;
+      const target = this.virtualList.getCardElement(itemId);
+      if (target) target.classList.remove('is-search-highlight');
+      if (this.highlightedItemId === itemId) {
+        this.highlightedItemId = null;
+      }
+    }, 1500);
+  }
+
+  _jumpToSearchResult(itemId, idx) {
+    if (this.activeView !== 'category') return;
+    this._closeCategorySearch({ clearQuery: false });
+
+    // Lock Auto-Expand briefly while jumping directly to the exact item in full context
+    this.autoTransitionLockUntil = performance.now() + 950;
+    if (this.autoAlignTimer !== null) {
+      clearTimeout(this.autoAlignTimer);
+      this.autoAlignTimer = null;
+    }
+
+    if (this.autoExpandEnabled) {
+      const toClose = Array.from(this.expandedIds);
+      for (let i = 0; i < toClose.length; i++) {
+        if (toClose[i] !== itemId) {
+          this._setCardExpanded(toClose[i], false);
+        }
+      }
+      this.autoExpandedId = itemId;
+      this.autoActiveIndex = idx;
+      this.autoExpandedAt = performance.now();
+    }
+
+    // Mark expanded BEFORE jumping so newly mounted virtual row renders expanded immediately
+    this.expandedIds.add(itemId);
+    this.highlightedItemId = itemId;
+    this.virtualList.ignoreAnchorForItem(itemId, 450);
+    this.virtualList.scrollToItemId(itemId);
+
+    this._setCardExpanded(itemId, true, { autoFocus: this.autoExpandEnabled, immediate: true });
+    this._highlightCardBriefly(itemId);
+    this._persistActiveBookmark(itemId);
+    this._noteStudyActivity();
+
+    // Ensure full card is cleanly framed after detail layout settles
+    this._scheduleAlignExpandedCard(itemId, { delayMs: 260, forceCheck: true });
   }
 
   _noteStudyActivity() {
@@ -403,7 +918,7 @@ class TheVaultApp {
     }
   }
 
-  // ---------- Global Auto-Expand on Scroll ----------
+  // ---------- Global Auto-Expand on Scroll (Fixed 1-Col + Sequential Step + Full-Card Alignment) ----------
 
   _syncAutoExpandUi() {
     const on = this.autoExpandEnabled;
@@ -412,6 +927,9 @@ class TheVaultApp {
     this.el.btnDrawerAutoExpand.classList.toggle('is-active', on);
     this.el.btnDrawerAutoExpand.setAttribute('aria-pressed', String(on));
     this.el.drawerAutoExpandBadge.textContent = on ? 'Bật' : 'Tắt';
+    this.el.viewCategory.classList.toggle('is-auto-expand-mode', on);
+    this.virtualList.setForceSingleColumn(on, { anchorItemId: this.autoExpandedId || null });
+    this._updateToolbarOptionsIndicator();
   }
 
   _toggleAutoExpand() {
@@ -419,18 +937,24 @@ class TheVaultApp {
     storage.setAutoExpandOnScroll(this.autoExpandEnabled);
     this._syncAutoExpandUi();
 
+    if (this.autoAlignTimer !== null) {
+      clearTimeout(this.autoAlignTimer);
+      this.autoAlignTimer = null;
+    }
+
     if (this.activeView === 'category' && this.activeItems.length > 0) {
       if (this.autoExpandEnabled) {
         this._activateInitialAutoExpand();
       } else {
         this._clearAutoFocusBadge();
         this.autoExpandedId = null;
+        this.autoActiveIndex = -1;
       }
     }
 
     this.showToast(
       this.autoExpandEnabled
-        ? 'Đã bật tự mở chi tiết khi lướt (áp dụng mọi mục).'
+        ? 'Đã bật tự mở chi tiết (1 cột dễ đọc, áp dụng mọi mục).'
         : 'Đã tắt tự mở chi tiết khi lướt.'
     );
   }
@@ -441,7 +965,7 @@ class TheVaultApp {
     if (card) card.classList.remove('is-auto-focused');
   }
 
-  _setCardExpanded(itemId, expanded, { autoFocus = false } = {}) {
+  _setCardExpanded(itemId, expanded, { autoFocus = false, immediate = false } = {}) {
     if (!itemId) return;
     if (expanded) {
       this.expandedIds.add(itemId);
@@ -462,23 +986,103 @@ class TheVaultApp {
           this._populateDetail(inner, this.activeItems[idx]);
         }
       }
-      // Trigger smooth CSS grid-template-rows + inner slide/fade animation on next frame
-      requestAnimationFrame(() => {
+      const applyOpen = () => {
         if (!this.expandedIds.has(itemId)) return;
         card.classList.add('is-expanded');
         if (autoFocus) card.classList.add('is-auto-focused');
         if (toggleBtn) toggleBtn.setAttribute('aria-expanded', 'true');
-      });
+      };
+      if (immediate) {
+        applyOpen();
+      } else {
+        requestAnimationFrame(applyOpen);
+      }
     } else {
       card.classList.remove('is-expanded', 'is-auto-focused');
       if (toggleBtn) toggleBtn.setAttribute('aria-expanded', 'false');
     }
   }
 
-  _switchAutoExpandedTo(targetId) {
-    if (!targetId || targetId === this.autoExpandedId) return;
+  _scheduleAlignExpandedCard(targetId, { delayMs = 275, forceCheck = false } = {}) {
+    if (this.autoAlignTimer !== null) {
+      clearTimeout(this.autoAlignTimer);
+      this.autoAlignTimer = null;
+    }
 
-    // Collapse any currently expanded card(s) cleanly so transitions feel focused & fluid
+    this.autoAlignTimer = window.setTimeout(() => {
+      this.autoAlignTimer = null;
+      if (this.activeView !== 'category') return;
+      if (!forceCheck && (!this.autoExpandEnabled || this.autoExpandedId !== targetId)) return;
+
+      const card = this.virtualList.getCardElement(targetId);
+      if (!card) return;
+
+      const scroller = this.el.categoryScroller;
+      const viewRect = scroller.getBoundingClientRect();
+      const cardRect = card.getBoundingClientRect();
+
+      const pad = 12;
+      const visibleTop = viewRect.top + pad;
+      const visibleBottom = Math.min(viewRect.bottom, window.innerHeight) - pad;
+      const availHeight = Math.max(80, visibleBottom - visibleTop);
+      const cardHeight = cardRect.height;
+
+      let deltaScroll = 0;
+      if (cardHeight > availHeight) {
+        // Card taller than viewport: align card top cleanly right under sticky header/toolbar
+        deltaScroll = cardRect.top - visibleTop;
+      } else if (cardRect.top < visibleTop) {
+        // Card top is clipped above sticky bar
+        deltaScroll = cardRect.top - visibleTop;
+      } else if (cardRect.bottom > visibleBottom) {
+        // Card bottom is clipped below viewport -> scroll down just enough to reveal entire card
+        deltaScroll = cardRect.bottom - visibleBottom;
+      }
+
+      if (Math.abs(deltaScroll) >= 4) {
+        const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+        const nextTop = Math.max(0, Math.min(maxScroll, scroller.scrollTop + deltaScroll));
+        if (Math.abs(nextTop - scroller.scrollTop) >= 3) {
+          this.autoTransitionLockUntil = performance.now() + 520;
+          this.virtualList.suppressScrollHook(480);
+          const prefersReduced =
+            typeof window.matchMedia === 'function' &&
+            window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+          scroller.scrollTo({
+            top: nextTop,
+            behavior: prefersReduced ? 'auto' : 'smooth',
+          });
+          return;
+        }
+      }
+
+      // Already completely visible in viewport -> unlock promptly for responsive scrolling
+      this.autoTransitionLockUntil = performance.now() + 120;
+    }, delayMs);
+  }
+
+  _switchAutoExpandedToIndex(targetIdx, { align = true, lockMs = 780 } = {}) {
+    if (targetIdx < 0 || targetIdx >= this.activeItems.length) return;
+    const targetItem = this.activeItems[targetIdx];
+    if (!targetItem) return;
+    const targetId = targetItem.id;
+
+    if (targetId === this.autoExpandedId && this.expandedIds.has(targetId)) {
+      this.autoActiveIndex = targetIdx;
+      if (align) this._scheduleAlignExpandedCard(targetId);
+      return;
+    }
+
+    if (this.autoAlignTimer !== null) {
+      clearTimeout(this.autoAlignTimer);
+      this.autoAlignTimer = null;
+    }
+
+    // Lock scroll transitions while card height animates & aligns to prevent chain jumps
+    this.autoTransitionLockUntil = performance.now() + lockMs;
+    this.virtualList.ignoreAnchorForItem(targetId, 420);
+
+    // Collapse any currently expanded card(s) cleanly
     const toClose = Array.from(this.expandedIds);
     for (let i = 0; i < toClose.length; i++) {
       if (toClose[i] !== targetId) {
@@ -487,9 +1091,27 @@ class TheVaultApp {
     }
 
     this.autoExpandedId = targetId;
+    this.autoActiveIndex = targetIdx;
     this.autoExpandedAt = performance.now();
+
+    if (!this.virtualList.getCardElement(targetId)) {
+      this.virtualList.scrollToItemId(targetId);
+    }
+
     this._setCardExpanded(targetId, true, { autoFocus: true });
     this._noteStudyActivity();
+
+    if (align) {
+      this._scheduleAlignExpandedCard(targetId);
+    }
+  }
+
+  _switchAutoExpandedTo(targetId, opts = {}) {
+    if (!targetId) return;
+    const idx = this.virtualList.getIndexById(targetId);
+    if (idx >= 0) {
+      this._switchAutoExpandedToIndex(idx, opts);
+    }
   }
 
   _findCardClosestToY(viewRect, targetY) {
@@ -517,119 +1139,96 @@ class TheVaultApp {
     requestAnimationFrame(() => {
       if (!this.autoExpandEnabled || this.activeView !== 'category') return;
       if (preferredItemId && this.virtualList.getIndexById(preferredItemId) >= 0) {
-        this._switchAutoExpandedTo(preferredItemId);
+        this._switchAutoExpandedTo(preferredItemId, { align: true });
         return;
       }
       const viewRect = this.el.categoryScroller.getBoundingClientRect();
       const targetId =
-        this._findCardClosestToY(viewRect, viewRect.top + viewRect.height * 0.2) ||
+        this._findCardClosestToY(viewRect, viewRect.top + 56) ||
         this.virtualList.getTopVisibleItemId() ||
         this.activeItems[0]?.id;
       if (targetId) {
-        this._switchAutoExpandedTo(targetId);
+        this._switchAutoExpandedTo(targetId, { align: true });
       }
     });
   }
 
-  _handleAutoExpandScroll({ scrollTop, deltaY, clientHeight, scrollHeight }) {
+  _handleAutoExpandScroll({ deltaY }) {
     if (!this.autoExpandEnabled || this.activeView !== 'category' || this.activeItems.length === 0) {
       return;
     }
     if (this._pendingBookmarkResolve !== null) return;
+    if (performance.now() < this.autoTransitionLockUntil) return;
+    if (Math.abs(deltaY) < 1) return;
 
     const direction = deltaY > 0 ? 1 : -1;
     const viewRect = this.el.categoryScroller.getBoundingClientRect();
+    const visibleTop = Math.max(0, viewRect.top);
+    const visibleBottom = Math.min(viewRect.bottom, window.innerHeight);
 
-    // Boundary polish: scrolling all the way to the very top or very bottom opens first/last card
-    if (direction < 0 && scrollTop <= 6 && this.activeItems[0] && this.autoExpandedId !== this.activeItems[0].id) {
-      this._switchAutoExpandedTo(this.activeItems[0].id);
-      return;
-    }
-    if (
-      direction > 0 &&
-      scrollHeight > clientHeight &&
-      scrollTop + clientHeight >= scrollHeight - 6
-    ) {
-      const lastItem = this.activeItems[this.activeItems.length - 1];
-      if (lastItem && this.autoExpandedId !== lastItem.id) {
-        this._switchAutoExpandedTo(lastItem.id);
-        return;
-      }
+    // Sync activeIndex cleanly
+    if (this.autoExpandedId) {
+      this.autoActiveIndex = this.virtualList.getIndexById(this.autoExpandedId);
+    } else {
+      this.autoActiveIndex = -1;
     }
 
-    // If nothing is currently expanded, open the card in the reading focus band
-    if (!this.autoExpandedId) {
-      const focusY = direction > 0
-        ? viewRect.top + viewRect.height * 0.22
-        : viewRect.top + viewRect.height * 0.35;
-      const pick = this._findCardClosestToY(viewRect, focusY);
-      if (pick) this._switchAutoExpandedTo(pick);
+    // If nothing is currently expanded, open the card near the top reading area
+    if (this.autoActiveIndex < 0) {
+      const pick =
+        this._findCardClosestToY(viewRect, visibleTop + 56) ||
+        this.virtualList.getTopVisibleItemId();
+      if (pick) this._switchAutoExpandedTo(pick, { align: true });
       return;
     }
 
     const currentCard = this.virtualList.getCardElement(this.autoExpandedId);
 
-    // Current expanded card was scrolled far out of the mounted virtual window (fast flick)
+    // If current card was scrolled far beyond mounted virtual overscan (e.g. scrollbar drag)
     if (!currentCard) {
-      const focusY = direction > 0
-        ? viewRect.top + viewRect.height * 0.22
-        : viewRect.top + viewRect.height * 0.35;
-      const pick = this._findCardClosestToY(viewRect, focusY);
-      if (pick) this._switchAutoExpandedTo(pick);
+      const topVisibleIdx = this.virtualList.getTopVisibleIndex();
+      if (topVisibleIdx >= 0 && Math.abs(topVisibleIdx - this.autoActiveIndex) > 8) {
+        this._switchAutoExpandedToIndex(topVisibleIdx, { align: true });
+        return;
+      }
+      const stepIdx = this.autoActiveIndex + direction;
+      if (stepIdx >= 0 && stepIdx < this.activeItems.length) {
+        this._switchAutoExpandedToIndex(stepIdx, { align: true });
+      }
       return;
     }
 
-    const detailInner = currentCard.querySelector('.item-detail-inner');
-    const detailRect = detailInner ? detailInner.getBoundingClientRect() : currentCard.getBoundingClientRect();
+    const detailEl =
+      currentCard.querySelector('.item-detail-content') ||
+      currentCard.querySelector('.item-detail-inner');
+    const detailRect = detailEl ? detailEl.getBoundingClientRect() : currentCard.getBoundingClientRect();
     const cardRect = currentCard.getBoundingClientRect();
+    const detailHeight = Math.max(0, detailRect.bottom - detailRect.top);
 
-    // Wait briefly while newly opening card grows from 0px so it never false-triggers
-    const detailHeight = detailRect.bottom - detailRect.top;
-    if (detailHeight < 20 && performance.now() - this.autoExpandedAt < 260) {
+    // Wait while newly expanding card grows from 0px
+    if (detailHeight < 20 && performance.now() - this.autoExpandedAt < 280) {
       return;
     }
 
-    const completelyOut =
-      (direction > 0 && cardRect.bottom <= viewRect.top + 4) ||
-      (direction < 0 && cardRect.top >= viewRect.bottom - 4);
-
-    if (completelyOut || hasPassedTwoThirdsDetail(detailRect, viewRect, direction)) {
-      const currentIdx = this.virtualList.getIndexById(this.autoExpandedId);
-      let nextId = null;
-
-      // Prefer immediate sequential neighbor in scroll direction (+1 scrolling down, -1 scrolling up)
-      if (currentIdx >= 0) {
-        const neighborIdx = currentIdx + direction;
-        if (neighborIdx >= 0 && neighborIdx < this.activeItems.length) {
-          const candidateId = this.activeItems[neighborIdx].id;
-          const candidateCard = this.virtualList.getCardElement(candidateId);
-          if (candidateCard) {
-            const cRect = candidateCard.getBoundingClientRect();
-            const isVisible = cRect.bottom > viewRect.top + 16 && cRect.top < viewRect.bottom - 16;
-            if (isVisible) {
-              nextId = candidateId;
-            }
-          }
+    if (direction < 0) {
+      // Scrolling UP: strictly open activeIndex - 1 ONLY when >= 1/2 of the expanded detail
+      // panel is obscured below the bottom edge of the viewport (never skip/jump far items).
+      const obscuredBottom = detailRect.bottom - visibleBottom;
+      if (obscuredBottom >= detailHeight * 0.5) {
+        const prevIdx = this.autoActiveIndex - 1;
+        if (prevIdx >= 0) {
+          this._switchAutoExpandedToIndex(prevIdx, { align: true });
         }
       }
+      return;
+    }
 
-      // If user flicked fast past the immediate neighbor, pick the best visible card in view
-      if (!nextId) {
-        const focusY = direction > 0
-          ? viewRect.top + viewRect.height * 0.22
-          : viewRect.top + viewRect.height * 0.35;
-        const fallback = this._findCardClosestToY(viewRect, focusY);
-        if (fallback && fallback !== this.autoExpandedId) {
-          nextId = fallback;
-        }
-      }
-
-      if (nextId) {
-        this._switchAutoExpandedTo(nextId);
-      } else {
-        // Reached edge with no further item to open: still collapse once past 2/3
-        this._setCardExpanded(this.autoExpandedId, false);
-        this.autoExpandedId = null;
+    // Scrolling DOWN: strictly advance sequentially to activeIndex + 1
+    const obscuredTop = visibleTop - detailRect.top;
+    if (obscuredTop >= detailHeight * 0.55 || cardRect.bottom <= visibleTop + 8) {
+      const nextIdx = this.autoActiveIndex + 1;
+      if (nextIdx < this.activeItems.length) {
+        this._switchAutoExpandedToIndex(nextIdx, { align: true });
       }
     }
   }
@@ -656,6 +1255,7 @@ class TheVaultApp {
   openDrawer() {
     this._renderDrawerCategories();
     this._syncAutoExpandUi();
+    this._syncFontUi();
     this._updateNavHighlight();
     this.el.drawerLayer.classList.remove('is-hidden');
     this.el.drawerLayer.setAttribute('aria-hidden', 'false');
@@ -673,6 +1273,99 @@ class TheVaultApp {
       if (!this.el.drawerLayer.classList.contains('is-open')) {
         this.el.drawerLayer.classList.add('is-hidden');
       }
+    }, 240);
+  }
+
+  // ---------- Typography / Font Picker ----------
+
+  _applyFont(fontId, { persist = true, notify = false } = {}) {
+    const font = getFontOptionById(fontId);
+    this.activeFontId = persist ? storage.setFontId(font.id) : font.id;
+    document.documentElement.setAttribute('data-font', font.id);
+    document.documentElement.style.setProperty('--app-font', font.stack);
+    this._syncFontUi();
+    if (notify) {
+      this.showToast(`Đã đổi phông: ${font.name}`, 1800);
+    }
+  }
+
+  _syncFontUi() {
+    const active = getFontOptionById(this.activeFontId);
+    if (this.el.drawerFontBadge) {
+      this.el.drawerFontBadge.textContent = active.name;
+    }
+    if (this.el.fontOptionsList) {
+      this.el.fontOptionsList.querySelectorAll('.font-option-btn').forEach((btn) => {
+        const isSelected = btn.dataset.fontId === active.id;
+        btn.classList.toggle('is-active', isSelected);
+        btn.setAttribute('aria-checked', String(isSelected));
+      });
+    }
+  }
+
+  _renderFontOptions() {
+    if (!this.el.fontOptionsList) return;
+    const frag = document.createDocumentFragment();
+    for (const font of APP_FONTS) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'font-option-btn';
+      btn.setAttribute('role', 'radio');
+      btn.setAttribute('aria-checked', String(font.id === this.activeFontId));
+      btn.dataset.fontId = font.id;
+      btn.style.setProperty('--option-font', font.stack);
+      if (font.id === this.activeFontId) {
+        btn.classList.add('is-active');
+      }
+
+      const tagClass = font.offline ? 'font-option-tag is-offline' : 'font-option-tag';
+      const tagLabel = font.offline ? 'Offline' : 'Web Font';
+
+      btn.innerHTML = `
+        <span class="font-option-top">
+          <span class="font-option-name">${escapeHtml(font.name)}</span>
+          <span class="font-option-meta">
+            <span class="${tagClass}">${tagLabel}</span>
+            <span class="font-option-check" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="20 6 9 17 4 12"></polyline>
+              </svg>
+            </span>
+          </span>
+        </span>
+        <span class="font-option-sample">${escapeHtml(font.sample)}</span>
+        <span class="font-option-desc">${escapeHtml(font.description)}</span>
+      `;
+
+      btn.addEventListener('click', () => {
+        this._applyFont(font.id, { persist: true, notify: true });
+      });
+
+      frag.appendChild(btn);
+    }
+
+    this.el.fontOptionsList.innerHTML = '';
+    this.el.fontOptionsList.appendChild(frag);
+  }
+
+  showFontOverlay() {
+    if (this.fontHideAnimTimer !== null) {
+      clearTimeout(this.fontHideAnimTimer);
+      this.fontHideAnimTimer = null;
+    }
+    this._syncFontUi();
+    this.el.fontOverlay.classList.remove('is-hidden', 'is-leaving');
+  }
+
+  hideFontOverlay() {
+    const overlay = this.el.fontOverlay;
+    if (!overlay || overlay.classList.contains('is-hidden')) return;
+
+    overlay.classList.add('is-leaving');
+    this.fontHideAnimTimer = window.setTimeout(() => {
+      overlay.classList.add('is-hidden');
+      overlay.classList.remove('is-leaving');
+      this.fontHideAnimTimer = null;
     }, 240);
   }
 
@@ -862,11 +1555,24 @@ class TheVaultApp {
 
   _leaveCurrentView() {
     if (this._pendingBookmarkResolve) {
-      this._resolveBookmarkDialog(false);
+      this._resolveBookmarkDialog(null);
     } else if (this.activeView === 'category') {
       this._flushCurrentBookmark();
       this.virtualList.cancelPendingBookmark();
     }
+    this._hideMinimizedBookmarkPill({ animate: false });
+    this._closeCategorySearch({ clearQuery: true });
+    this._setToolbarOptionsOpen(false);
+    if (this.autoAlignTimer !== null) {
+      clearTimeout(this.autoAlignTimer);
+      this.autoAlignTimer = null;
+    }
+    if (this.highlightTimer !== null) {
+      clearTimeout(this.highlightTimer);
+      this.highlightTimer = null;
+    }
+    this.highlightedItemId = null;
+
     if (this.activeView === 'countdown') {
       this.countdownController.unmount();
     }
@@ -874,6 +1580,7 @@ class TheVaultApp {
       window.speechSynthesis.cancel();
     }
     this.autoExpandedId = null;
+    this.autoActiveIndex = -1;
   }
 
   _showOnlyView(viewName) {
@@ -1074,33 +1781,120 @@ class TheVaultApp {
         bookmarkPromptCandidate.targetItem.term ||
         bookmarkPromptCandidate.bookmark.itemId;
 
-      const shouldJump = await this._askBookmarkDialog(
+      const decision = await this._askBookmarkDialog(
         `“${termPreview}” · Chế độ ${modeText} (vị trí #${(bookmarkPromptCandidate.targetIdx + 1).toLocaleString('vi-VN')})`
       );
 
       if (this.activeView !== 'category' || this.activeCategoryId !== catId) return;
 
-      if (shouldJump) {
-        this.activeMode = bookmarkPromptCandidate.bookmark.mode;
-        storage.setCategoryMode(catId, this.activeMode);
-        this.activeItems = bookmarkPromptCandidate.orderedItems;
-        this.activeShuffleOrder =
-          this.activeMode === 'shuffle' ? this.activeItems.map((x) => x.id) : null;
-        if (this.activeMode === 'shuffle' && this.activeShuffleOrder) {
-          storage.setShuffleState(catId, this.activeShuffleOrder);
-        }
-        this._syncSortUi();
-        this.virtualList.setItems(this.activeItems, { resetScroll: false });
-        this.virtualList.scrollToItemId(bookmarkPromptCandidate.bookmark.itemId);
-        if (this.autoExpandEnabled) {
-          this._activateInitialAutoExpand(bookmarkPromptCandidate.bookmark.itemId);
-        }
+      if (decision === true) {
+        this._jumpToBookmarkCandidate(catId, bookmarkPromptCandidate);
         return;
+      }
+
+      if (decision === false) {
+        this._showMinimizedBookmarkPill(catId, bookmarkPromptCandidate);
       }
     }
 
     if (this.autoExpandEnabled) {
       this._activateInitialAutoExpand();
+    }
+  }
+
+  _jumpToBookmarkCandidate(catId, candidate) {
+    if (!candidate || this.activeView !== 'category' || this.activeCategoryId !== catId) return;
+    this._hideMinimizedBookmarkPill({ animate: false });
+
+    this.activeMode = candidate.bookmark.mode;
+    storage.setCategoryMode(catId, this.activeMode);
+    this.activeItems = candidate.orderedItems;
+    this.activeShuffleOrder =
+      this.activeMode === 'shuffle' ? this.activeItems.map((x) => x.id) : null;
+    if (this.activeMode === 'shuffle' && this.activeShuffleOrder) {
+      storage.setShuffleState(catId, this.activeShuffleOrder);
+    }
+
+    this.expandedIds.clear();
+    this.autoExpandedId = null;
+    this.autoActiveIndex = -1;
+    this.autoTransitionLockUntil = performance.now() + 800;
+
+    this._syncSortUi();
+    this.virtualList.setItems(this.activeItems, { resetScroll: false });
+    this.virtualList.scrollToItemId(candidate.bookmark.itemId);
+    this._persistActiveBookmark(candidate.bookmark.itemId);
+
+    if (this.autoExpandEnabled) {
+      this._activateInitialAutoExpand(candidate.bookmark.itemId);
+    }
+  }
+
+  _showMinimizedBookmarkPill(catId, candidate) {
+    this._hideMinimizedBookmarkPill({ animate: false });
+    if (!candidate || this.activeView !== 'category' || this.activeCategoryId !== catId) return;
+
+    const DURATION_MS = 15000;
+    this.minimizedBookmarkData = { catId, candidate };
+    this.minimizedBookmarkDeadline = Date.now() + DURATION_MS;
+
+    const pill = this.el.btnBookmarkMini;
+    const timerEl = this.el.bookmarkMiniTimer;
+    const barEl = this.el.bookmarkMiniBar;
+
+    timerEl.textContent = '15s';
+    pill.classList.remove('is-hidden', 'is-leaving');
+
+    barEl.classList.remove('is-running');
+    void barEl.offsetWidth;
+    barEl.classList.add('is-running');
+
+    this.minimizedBookmarkInterval = window.setInterval(() => {
+      const remainingSec = Math.max(1, Math.ceil((this.minimizedBookmarkDeadline - Date.now()) / 1000));
+      timerEl.textContent = `${remainingSec}s`;
+    }, 500);
+
+    this.minimizedBookmarkTimer = window.setTimeout(() => {
+      this._hideMinimizedBookmarkPill({ animate: true });
+    }, DURATION_MS);
+  }
+
+  _hideMinimizedBookmarkPill({ animate = false } = {}) {
+    if (this.minimizedBookmarkTimer !== null) {
+      clearTimeout(this.minimizedBookmarkTimer);
+      this.minimizedBookmarkTimer = null;
+    }
+    if (this.minimizedBookmarkInterval !== null) {
+      clearInterval(this.minimizedBookmarkInterval);
+      this.minimizedBookmarkInterval = null;
+    }
+    this.minimizedBookmarkData = null;
+
+    const pill = this.el.btnBookmarkMini;
+    const barEl = this.el.bookmarkMiniBar;
+    if (!pill || pill.classList.contains('is-hidden')) return;
+
+    barEl.classList.remove('is-running');
+    if (animate) {
+      pill.classList.add('is-leaving');
+      window.setTimeout(() => {
+        if (!this.minimizedBookmarkData) {
+          pill.classList.add('is-hidden');
+          pill.classList.remove('is-leaving');
+        }
+      }, 220);
+    } else {
+      pill.classList.add('is-hidden');
+      pill.classList.remove('is-leaving');
+    }
+  }
+
+  _handleMinimizedBookmarkClick() {
+    if (!this.minimizedBookmarkData) return;
+    const { catId, candidate } = this.minimizedBookmarkData;
+    this._hideMinimizedBookmarkPill({ animate: false });
+    if (this.activeView === 'category' && this.activeCategoryId === catId) {
+      this._jumpToBookmarkCandidate(catId, candidate);
     }
   }
 
@@ -1131,6 +1925,7 @@ class TheVaultApp {
     this.el.btnSortAlpha.classList.toggle('is-active', !isShuffle);
     this.el.btnSortShuffle.classList.toggle('is-active', isShuffle);
     this.el.btnReshuffle.classList.toggle('is-hidden', !isShuffle);
+    this._updateToolbarOptionsIndicator();
   }
 
   _switchSortMode(nextMode) {
@@ -1144,6 +1939,7 @@ class TheVaultApp {
     storage.setCategoryMode(this.activeCategoryId, nextMode);
     this.expandedIds.clear();
     this.autoExpandedId = null;
+    this.autoActiveIndex = -1;
 
     this.activeItems = this._buildOrderedItems(this.activeCategoryId, rawItems, nextMode);
     this._syncSortUi();
@@ -1171,6 +1967,7 @@ class TheVaultApp {
 
     this.expandedIds.clear();
     this.autoExpandedId = null;
+    this.autoActiveIndex = -1;
     this.activeItems = this._applyIdOrder(rawItems, order);
     this._syncSortUi();
     this.virtualList.setItems(this.activeItems, { resetScroll: true });
@@ -1227,6 +2024,9 @@ class TheVaultApp {
     if (isExpanded) card.classList.add('is-expanded');
     if (this.autoExpandEnabled && this.autoExpandedId === item.id) {
       card.classList.add('is-auto-focused');
+    }
+    if (this.highlightedItemId === item.id) {
+      card.classList.add('is-search-highlight');
     }
 
     const header = document.createElement('div');
@@ -1307,6 +2107,7 @@ class TheVaultApp {
         this.expandedIds.delete(item.id);
         if (this.autoExpandedId === item.id) {
           this.autoExpandedId = null;
+          this.autoActiveIndex = -1;
         }
         card.classList.remove('is-expanded', 'is-auto-focused');
         toggleBtn.setAttribute('aria-expanded', 'false');
@@ -1335,15 +2136,22 @@ class TheVaultApp {
 
     const sections = [];
 
-    if (item.meaning_vi) {
-      sections.push(`<p class="detail-meaning-vi">${formatInlineText(item.meaning_vi)}</p>`);
+    const meaningViText = typeof item.meaning_vi === 'string' ? item.meaning_vi.trim() : '';
+    if (meaningViText) {
+      sections.push(`
+        <div class="detail-block detail-block-vi">
+          <span class="detail-label">Nghĩa tiếng Việt</span>
+          <p class="detail-meaning-vi">${formatInlineText(meaningViText)}</p>
+        </div>
+      `);
     }
 
-    if (item.meaning) {
+    const meaningEnText = typeof item.meaning === 'string' ? item.meaning.trim() : '';
+    if (meaningEnText) {
       sections.push(`
         <div class="detail-block">
           <span class="detail-label">Định nghĩa (EN)</span>
-          <p class="detail-text">${formatInlineText(item.meaning)}</p>
+          <p class="detail-text">${formatInlineText(meaningEnText)}</p>
         </div>
       `);
     }
@@ -1397,6 +2205,32 @@ class TheVaultApp {
       `);
     }
 
+    const notesText = Array.isArray(item.notes)
+      ? item.notes.filter((n) => n && String(n).trim()).join(' · ')
+      : typeof item.notes === 'string'
+        ? item.notes.trim()
+        : '';
+    if (notesText) {
+      const notesLabel =
+        item.type === 'vocab' ? 'Ghi chú cách dùng & Collocations' : 'Ghi chú / Cách dùng';
+      sections.push(`
+        <div class="detail-block detail-block-notes">
+          <span class="detail-label">${notesLabel}</span>
+          <p class="detail-text detail-notes-text">${formatInlineText(notesText)}</p>
+        </div>
+      `);
+    }
+
+    const clozeText = typeof item.cloze === 'string' ? item.cloze.trim() : '';
+    if (clozeText) {
+      sections.push(`
+        <div class="detail-block">
+          <span class="detail-label">Luyện điền từ (Cloze)</span>
+          <p class="detail-text">${formatInlineText(clozeText)}</p>
+        </div>
+      `);
+    }
+
     if (item.origin) {
       sections.push(`
         <div class="detail-block">
@@ -1446,15 +2280,6 @@ class TheVaultApp {
       `);
     }
 
-    if (item.notes) {
-      sections.push(`
-        <div class="detail-block">
-          <span class="detail-label">Ghi chú</span>
-          <p class="detail-text">${formatInlineText(item.notes)}</p>
-        </div>
-      `);
-    }
-
     if (Array.isArray(item.sources) && item.sources.length > 0) {
       sections.push(`
         <div class="detail-block">
@@ -1468,7 +2293,7 @@ class TheVaultApp {
       'id', 'type', 'term', 'display_term', 'guideword', 'pos', 'ipa', 'cefr',
       'level', 'frequency_rank', 'phave', 'particles', 'meaning', 'meaning_vi',
       'literal_vi', 'examples', 'category', 'category_en', 'category_vi',
-      'country', 'word_order', 'similar', 'opposite', 'origin', 'notes', 'sources',
+      'country', 'word_order', 'similar', 'opposite', 'origin', 'notes', 'sources', 'cloze',
     ]);
     for (const [k, v] of Object.entries(item)) {
       if (handledKeys.has(k) || v === null || v === undefined || v === '') continue;
@@ -1537,47 +2362,52 @@ class TheVaultApp {
     container.appendChild(content);
   }
 
-  // ---------- JSON Backup Export / Import ----------
+  // ---------- Backup Export / Import (.txt JSON, Native Filesystem + Share / Web Blob) ----------
 
   async _exportBackup() {
     this._flushCurrentBookmark();
-    const json = storage.exportBackupJson();
+    const jsonString = storage.exportBackupJson();
     const now = new Date();
     const stamp = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-    const filename = `the-vault-backup-${stamp}.json`;
+    const filename = `the-vault-backup-${stamp}.txt`;
 
-    if (window.Capacitor?.isNativePlatform?.()) {
+    const capPlugins = window.Capacitor?.Plugins;
+    const Filesystem = capPlugins?.Filesystem;
+    const Share = capPlugins?.Share;
+
+    if (
+      window.Capacitor?.isNativePlatform?.() &&
+      Filesystem &&
+      typeof Filesystem.writeFile === 'function' &&
+      Share &&
+      typeof Share.share === 'function'
+    ) {
       try {
-        const file = new File([json], filename, { type: 'application/json' });
-        if (navigator.canShare && navigator.canShare({ files: [file] })) {
-          await navigator.share({ title: filename, files: [file] });
-          this.closeDrawer();
-          this.showToast(`Đã chia sẻ tệp sao lưu: ${filename}`);
-          return;
-        }
-        if (navigator.share) {
-          await navigator.share({ title: filename, text: json });
-          this.closeDrawer();
-          this.showToast('Đã chia sẻ dữ liệu sao lưu JSON.');
-          return;
-        }
+        const res = await Filesystem.writeFile({
+          path: filename,
+          data: jsonString,
+          directory: 'CACHE',
+          encoding: 'utf8',
+        });
+        await Share.share({
+          title: filename,
+          url: res.uri,
+          dialogTitle: 'Lưu tệp sao lưu The Vault (.txt)',
+        });
+        this.closeDrawer();
+        this.showToast(`Đã tạo tệp sao lưu: ${filename}`);
+        return;
       } catch (err) {
-        if (err && err.name === 'AbortError') return;
-      }
-      if (navigator.clipboard?.writeText) {
-        try {
-          await navigator.clipboard.writeText(json);
-          this.closeDrawer();
-          this.showToast('Đã sao chép bản sao lưu JSON vào bộ nhớ tạm.');
+        const msg = String(err?.message || err || '');
+        if (err?.name === 'AbortError' || /cancel/i.test(msg)) {
           return;
-        } catch {
-          // Fall through
         }
+        console.warn('Capacitor Filesystem/Share backup failed, falling back to Blob download:', err);
       }
     }
 
     try {
-      const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+      const blob = new Blob([jsonString], { type: 'text/plain;charset=utf-8' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
@@ -1587,7 +2417,7 @@ class TheVaultApp {
       a.remove();
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
       this.closeDrawer();
-      this.showToast(`Đã xuất sao lưu: ${filename}`);
+      this.showToast(`Đã xuất tệp sao lưu: ${filename}`);
     } catch {
       this.showToast('Không thể xuất tệp sao lưu trên thiết bị này.');
     }
@@ -1599,8 +2429,9 @@ class TheVaultApp {
     if (!file) return;
 
     try {
-      const text = await file.text();
-      const res = storage.importBackupJson(text);
+      const rawText = await file.text();
+      const cleanText = rawText.replace(/^\uFEFF/, '');
+      const res = storage.importBackupJson(cleanText);
       if (!res.ok) {
         this.showToast(res.error);
         return;
@@ -1612,6 +2443,8 @@ class TheVaultApp {
 
       this.autoExpandEnabled = storage.getAutoExpandOnScroll();
       this._syncAutoExpandUi();
+      this.activeFontId = storage.getFontId();
+      this._applyFont(this.activeFontId, { persist: false });
       await this.reminderManager.syncSchedule();
 
       this.closeDrawer();
@@ -1627,9 +2460,12 @@ class TheVaultApp {
         this.reminderManager.mountView(this.el.remindersMount);
       }
 
-      this.showToast(`Đã nhập ${res.learnedCount.toLocaleString('vi-VN')} cụm đã học & ${res.bookmarkCount} bookmark.`);
+      const alertSuffix = res.alertCount > 0 ? ` · ${res.alertCount} cảnh báo 24h` : '';
+      this.showToast(
+        `Đã nhập ${res.learnedCount.toLocaleString('vi-VN')} cụm đã học · ${res.bookmarkCount} bookmark${alertSuffix}.`
+      );
     } catch {
-      this.showToast('Lỗi đọc tệp sao lưu JSON.');
+      this.showToast('Lỗi đọc tệp sao lưu.');
     }
   }
 }

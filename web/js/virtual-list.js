@@ -25,6 +25,7 @@ export class VirtualList {
     this.items = [];
     this.idToIndex = new Map();
     this.cols = 1;
+    this.forceSingleColumn = false;
     this.rowCount = 0;
     this.rowHeights = new Float64Array(0);
     this.rowOffsets = new Float64Array(1);
@@ -37,6 +38,8 @@ export class VirtualList {
     this.lastScrollTop = 0;
     this.suppressBookmarkUntil = 0;
     this.suppressScrollHookUntil = 0;
+    this.ignoredAnchorRow = -1;
+    this.ignoredAnchorUntil = 0;
 
     this.spacerEl = document.createElement('div');
     this.spacerEl.className = 'vl-spacer';
@@ -59,9 +62,58 @@ export class VirtualList {
   }
 
   _computeColumns(width) {
+    if (this.forceSingleColumn) return 1;
     if (width >= 1080) return 3;
     if (width >= 680) return 2;
     return 1;
+  }
+
+  setForceSingleColumn(enabled, { anchorItemId = null } = {}) {
+    const nextFlag = Boolean(enabled);
+    if (this.forceSingleColumn === nextFlag) return;
+    this.forceSingleColumn = nextFlag;
+
+    const width = this.scrollerEl.clientWidth || window.innerWidth;
+    const newCols = this._computeColumns(width);
+    const preserveId = anchorItemId || this.getTopVisibleItemId();
+
+    if (newCols !== this.cols) {
+      this.cols = newCols;
+      this.mountEl.style.setProperty('--vl-cols', String(this.cols));
+      this._resetRowMetrics();
+      this._clearMountedRows();
+      if (preserveId && this.idToIndex.has(preserveId)) {
+        this.scrollToItemId(preserveId);
+      } else {
+        this._renderVisible();
+      }
+    }
+  }
+
+  ignoreAnchorForItem(itemId, durationMs = 450) {
+    const idx = this.idToIndex.get(itemId);
+    if (idx === undefined) {
+      this.ignoredAnchorRow = -1;
+      this.ignoredAnchorUntil = 0;
+      return;
+    }
+    this.ignoredAnchorRow = Math.floor(idx / this.cols);
+    this.ignoredAnchorUntil = performance.now() + durationMs;
+  }
+
+  suppressScrollHook(durationMs = 450) {
+    const until = performance.now() + durationMs;
+    if (until > this.suppressScrollHookUntil) {
+      this.suppressScrollHookUntil = until;
+    }
+  }
+
+  getTopVisibleIndex() {
+    if (this.items.length === 0) return -1;
+    const scrollTop = Math.max(0, this.scrollerEl.scrollTop);
+    const adjustedY = Math.max(0, scrollTop - MOUNT_PAD_TOP + 12);
+    const row = this._findRowAtY(adjustedY);
+    return Math.min(this.items.length - 1, row * this.cols);
   }
 
   setItems(items, { resetScroll = true } = {}) {
@@ -291,8 +343,11 @@ export class VirtualList {
         if (row < minChangedRow) minChangedRow = row;
 
         // Anchor viewport smoothly whenever a row whose top is already above viewport
-        // changes height (prevents jumping when an outgoing auto-expanded card collapses!)
-        if (rowTopInScroller < scrollTop - 4) {
+        // changes height (prevents jumping when an outgoing auto-expanded card collapses),
+        // except when that row is the actively expanding auto-focus card itself.
+        const isIgnoredAnchor =
+          row === this.ignoredAnchorRow && performance.now() < this.ignoredAnchorUntil;
+        if (rowTopInScroller < scrollTop - 4 && !isIgnoredAnchor) {
           aboveViewportDelta += delta;
         }
       }

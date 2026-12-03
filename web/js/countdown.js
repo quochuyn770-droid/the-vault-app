@@ -210,6 +210,7 @@ export class CountdownViewController {
     this.onNotify = typeof onNotify === 'function' ? onNotify : () => {};
     this.timerId = null;
     this.isMounted = false;
+    this.isCreatorExpanded = false;
     this.cardRefs = new Map();
     this.activeGroups = [];
 
@@ -220,6 +221,7 @@ export class CountdownViewController {
   mount() {
     this.unmount();
     this.isMounted = true;
+    this.isCreatorExpanded = false;
     this._buildDom();
     this.tick();
 
@@ -270,24 +272,34 @@ export class CountdownViewController {
 
   _buildCustomCreator() {
     const box = document.createElement('section');
-    box.className = 'cd-creator-card';
+    box.className = `cd-creator-card${this.isCreatorExpanded ? ' is-open' : ''}`;
 
     const headerRow = document.createElement('div');
     headerRow.className = 'cd-creator-head';
-    headerRow.innerHTML = `
-      <div>
-        <p class="eyebrow-tag">TÙY CHỈNH SỰ KIỆN</p>
-        <h2 class="cd-creator-title">Thêm sự kiện đếm ngược</h2>
-      </div>
+
+    const toggleBtn = document.createElement('button');
+    toggleBtn.type = 'button';
+    toggleBtn.className = 'cd-creator-toggle';
+    toggleBtn.setAttribute('aria-expanded', String(this.isCreatorExpanded));
+    toggleBtn.innerHTML = `
+      <span class="cd-creator-toggle-text">
+        <span class="eyebrow-tag">TÙY CHỈNH SỰ KIỆN</span>
+        <span class="cd-creator-title">Thêm sự kiện đếm ngược</span>
+      </span>
+      <svg class="cd-creator-chevron" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <polyline points="6 9 12 15 18 9"></polyline>
+      </svg>
     `;
+    headerRow.appendChild(toggleBtn);
 
     const deletedCount = storage.getDeletedCountdownIds().size;
     if (deletedCount > 0) {
       const restoreBtn = document.createElement('button');
       restoreBtn.type = 'button';
-      restoreBtn.className = 'pill-btn';
+      restoreBtn.className = 'pill-btn cd-restore-btn';
       restoreBtn.textContent = `Khôi phục ${deletedCount} mốc mặc định`;
-      restoreBtn.addEventListener('click', () => {
+      restoreBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
         storage.restoreDefaultCountdownEvents();
         this._buildDom();
         this.tick();
@@ -295,6 +307,13 @@ export class CountdownViewController {
       });
       headerRow.appendChild(restoreBtn);
     }
+
+    const collapseWrap = document.createElement('div');
+    collapseWrap.className = 'cd-creator-collapse';
+    collapseWrap.setAttribute('aria-hidden', String(!this.isCreatorExpanded));
+
+    const collapseInner = document.createElement('div');
+    collapseInner.className = 'cd-creator-collapse-inner';
 
     const form = document.createElement('form');
     form.className = 'cd-form';
@@ -321,6 +340,13 @@ export class CountdownViewController {
         </button>
       </div>
     `;
+
+    toggleBtn.addEventListener('click', () => {
+      this.isCreatorExpanded = !this.isCreatorExpanded;
+      box.classList.toggle('is-open', this.isCreatorExpanded);
+      toggleBtn.setAttribute('aria-expanded', String(this.isCreatorExpanded));
+      collapseWrap.setAttribute('aria-hidden', String(!this.isCreatorExpanded));
+    });
 
     form.addEventListener('submit', (e) => {
       e.preventDefault();
@@ -369,8 +395,10 @@ export class CountdownViewController {
       this.onNotify(`Đã thêm sự kiện “${title}”.`);
     });
 
+    collapseInner.appendChild(form);
+    collapseWrap.appendChild(collapseInner);
     box.appendChild(headerRow);
-    box.appendChild(form);
+    box.appendChild(collapseWrap);
     return box;
   }
 
